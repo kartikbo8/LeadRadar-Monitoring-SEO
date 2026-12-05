@@ -12,6 +12,7 @@ use App\Services\TlsCertificateChecker;
 use App\Services\WebsiteAuditService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Throwable;
 
@@ -68,6 +69,7 @@ class RunMonitoredSiteHealthCheck implements ShouldQueue
                 $site->host,
                 array_column(array_slice($audit['pages'], 0, PlaywrightResponsiveAuditService::MAX_PAGES), 'url'),
             );
+            $responsiveResults['pages'] = $this->storeScreenshots($responsiveResults['pages'], $run);
             $linkResults = $linkChecker->check($audit['health_checks']['links_to_check'] ?? []);
             $tlsResults = $tlsChecker->check($site->host);
             $built = $reportBuilder->build($site->website_url, $audit, $responsiveResults, $linkResults, $tlsResults);
@@ -100,6 +102,28 @@ class RunMonitoredSiteHealthCheck implements ShouldQueue
                 'scanned_at' => now(),
             ]);
         }
+    }
+
+    /**
+     * Save each render's screenshot as a JPEG file and keep only its index in the results,
+     * so the stored JSON stays small.
+     *
+     * @param  list<array<string, mixed>>  $pages
+     * @return list<array<string, mixed>>
+     */
+    private function storeScreenshots(array $pages, HealthCheckRun $run): array
+    {
+        foreach ($pages as $index => $page) {
+            $image = is_string($page['screenshot'] ?? null) ? base64_decode($page['screenshot'], true) : false;
+            $pages[$index]['screenshot'] = null;
+
+            if (is_string($image) && str_starts_with($image, "\xFF\xD8\xFF")) {
+                Storage::disk('local')->put($run->screenshotPath($index), $image);
+                $pages[$index]['screenshot'] = $index;
+            }
+        }
+
+        return $pages;
     }
 
     public function failed(?Throwable $exception): void

@@ -9,6 +9,7 @@ use App\Services\WebsiteAuditService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Facades\Storage;
 
 uses(LazilyRefreshDatabase::class);
 
@@ -49,16 +50,20 @@ it('stores passive and browser results for a verified site', function () {
                     'navigation_error' => null,
                     'title' => 'Office chairs',
                     'viewport_width' => 390,
+                    'viewport_height' => 844,
                     'document_width' => 420,
                     'horizontal_overflow' => true,
+                    'overflow_elements' => [['element' => 'div.hero', 'right' => 420, 'width' => 410, 'height' => 300]],
                     'console_errors' => [],
                     'page_errors' => [],
                     'failed_requests' => [],
+                    'screenshot' => base64_encode("\xFF\xD8\xFFjpeg-bytes"),
                 ]],
                 'blocked_external_requests' => 1,
             ], JSON_THROW_ON_ERROR),
         ),
     ]);
+    Storage::fake('local');
 
     $this->mock(TlsCertificateChecker::class)->shouldReceive('check')->andReturn([
         'valid' => true, 'expires_at' => now()->addDays(90)->toAtomString(), 'days_remaining' => 90, 'issuer' => 'Test CA', 'error' => null,
@@ -75,7 +80,14 @@ it('stores passive and browser results for a verified site', function () {
     expect($completedRun->status)->toBe('completed')
         ->and($completedRun->results['browser']['pages'][0]['horizontal_overflow'])->toBeTrue()
         ->and(collect($issues)->contains(fn (array $issue): bool => $issue['code'] === 'horizontal_overflow'))->toBeTrue()
-        ->and($site->fresh()->last_scanned_at)->not->toBeNull();
+        ->and($site->fresh()->last_scanned_at)->not->toBeNull()
+        ->and($completedRun->results['browser']['pages'][0]['screenshot'])->toBe(0)
+        ->and($completedRun->results['report']['responsive'][0]['screenshot'])->toBe(0)
+        ->and($completedRun->results['report']['responsive'][0]['screen'])->toBe(['width' => 390, 'height' => 844, 'page_width' => 420])
+        ->and($completedRun->results['report']['responsive'][0]['element_sizes'])->toBe([['element' => 'div.hero', 'width' => 410, 'height' => 300, 'right' => 420]]);
+
+    Storage::disk('local')->assertExists("health-screenshots/{$site->id}/{$run->id}/0.jpg");
+    expect(Storage::disk('local')->get("health-screenshots/{$site->id}/{$run->id}/0.jpg"))->toBe("\xFF\xD8\xFFjpeg-bytes");
 });
 
 it('records a failed run when Chromium cannot start', function () {

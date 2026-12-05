@@ -55,6 +55,14 @@ class MonitoredSite extends Model
         return $this->belongsTo(User::class);
     }
 
+    /**
+     * Local-disk folder holding the screenshots of every run of a site.
+     */
+    public static function screenshotDirectory(int $siteId): string
+    {
+        return 'health-screenshots/'.$siteId;
+    }
+
     public function runs(): HasMany
     {
         return $this->hasMany(HealthCheckRun::class);

@@ -22,4 +22,12 @@ class HealthCheckRun extends Model
     {
         return $this->belongsTo(MonitoredSite::class);
     }
+
+    /**
+     * Where the screenshot of one browser render of this run is stored on the local disk.
+     */
+    public function screenshotPath(int $index): string
+    {
+        return MonitoredSite::screenshotDirectory($this->monitored_site_id).'/'.$this->id.'/'.$index.'.jpg';
+    }
 }

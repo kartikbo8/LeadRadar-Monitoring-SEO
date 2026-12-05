@@ -1,6 +1,8 @@
 <?php
 
 use App\Exceptions\WebsiteAuditException;
+use App\Models\HealthCheckRun;
+use App\Models\MonitoredSite;
 use App\Models\User;
 use App\Services\HealthReportBuilder;
 use App\Services\LinkHealthChecker;
@@ -8,6 +10,7 @@ use App\Services\PublicHostResolver;
 use App\Services\WebsiteAuditService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 
 uses(LazilyRefreshDatabase::class);
 
@@ -187,7 +190,9 @@ it('renders the full report for the latest completed check', function () {
         ->assertSeeText('https://example.test/old')
         ->assertSeeText('Page not found (HTTP 404).')
         ->assertSeeText('Security & hacking check')
-        ->assertSeeText('What to fix');
+        ->assertSeeText('What to fix')
+        ->assertSee('data-endpoint="'.route('health-monitor.sites.fix-preview', $site->id).'"', false)
+        ->assertSee('data-viewport="mobile"', false);
 });
 
 it('downloads a completed report as a standalone HTML file for its owner only', function () {
@@ -221,7 +226,8 @@ it('downloads a completed report as a standalone HTML file for its owner only', 
         ->assertHeader('Content-Disposition', 'attachment; filename=leadradar-health-report-example-test-2026-11-18.html')
         ->assertSeeText('Website health report')
         ->assertSeeText('https://example.test/old')
-        ->assertSeeText('Security & hacking check');
+        ->assertSeeText('Security & hacking check')
+        ->assertDontSee('data-fix-preview', false);
 
     $this->actingAs(User::factory()->create())
         ->get($downloadUrl)
@@ -242,4 +248,90 @@ it('does not download a report for a check that has not completed', function () 
     $this->actingAs($user)
         ->get(route('health-monitor.sites.runs.download', ['siteId' => $site->id, 'runId' => $run->id]))
         ->assertNotFound();
+});
+
+/**
+ * A completed run whose mobile render overflowed and has a saved screenshot (index 0).
+ *
+ * @return array{0: User, 1: MonitoredSite, 2: HealthCheckRun}
+ */
+function runWithScreenshot(): array
+{
+    $user = User::factory()->create();
+    $site = $user->monitoredSites()->create([
+        'website_url' => 'https://example.test/',
+        'host' => 'example.test',
+        'verification_token' => 'verification-token',
+        'verified_at' => now(),
+        'is_active' => true,
+    ]);
+    $built = app(HealthReportBuilder::class)->build('https://example.test/', auditResult(), [
+        'pages' => [browserPage([
+            'viewport_height' => 844,
+            'document_width' => 407,
+            'horizontal_overflow' => true,
+            'overflow_elements' => [['element' => 'input.subscribe-button', 'right' => 407, 'width' => 250, 'height' => 41]],
+            'screenshot' => 0,
+        ])],
+    ], linkResult(), tlsResult());
+    $run = $site->runs()->create([
+        'status' => 'completed',
+        'scanned_at' => now(),
+        'results' => ['pages_scanned' => 1, 'issues' => $built['issues'], 'report' => $built['report']],
+    ]);
+    Storage::disk('local')->put($run->screenshotPath(0), "\xFF\xD8\xFFjpeg-bytes");
+
+    return [$user, $site, $run];
+}
+
+it('shows the screenshot, screen size and element sizes of an overflowing page', function () {
+    Storage::fake('local');
+    [$user, $site, $run] = runWithScreenshot();
+
+    $this->actingAs($user)
+        ->get(route('health-monitor.index'))
+        ->assertOk()
+        ->assertSeeText('Screen 390 × 844 px · page content 407 px wide')
+        ->assertSeeText('250 × 41 px (width × height) · sticks out 17 px')
+        ->assertSee('src="'.route('health-monitor.sites.runs.screenshot', ['siteId' => $site->id, 'runId' => $run->id, 'shot' => 0]).'"', false);
+});
+
+it('serves a run screenshot to the site owner only', function () {
+    Storage::fake('local');
+    [$user, $site, $run] = runWithScreenshot();
+    $screenshotUrl = route('health-monitor.sites.runs.screenshot', ['siteId' => $site->id, 'runId' => $run->id, 'shot' => 0]);
+
+    $this->actingAs($user)
+        ->get($screenshotUrl)
+        ->assertOk()
+        ->assertHeader('Content-Type', 'image/jpeg');
+
+    $this->actingAs($user)
+        ->get(route('health-monitor.sites.runs.screenshot', ['siteId' => $site->id, 'runId' => $run->id, 'shot' => 1]))
+        ->assertNotFound();
+
+    $this->actingAs(User::factory()->create())
+        ->get($screenshotUrl)
+        ->assertNotFound();
+});
+
+it('embeds screenshots in the downloaded report', function () {
+    Storage::fake('local');
+    [$user, $site, $run] = runWithScreenshot();
+
+    $this->actingAs($user)
+        ->get(route('health-monitor.sites.runs.download', ['siteId' => $site->id, 'runId' => $run->id]))
+        ->assertOk()
+        ->assertSee('src="data:image/jpeg;base64,'.base64_encode("\xFF\xD8\xFFjpeg-bytes").'"', false);
+});
+
+it('deletes the screenshots when the monitored site is removed', function () {
+    Storage::fake('local');
+    [$user, $site, $run] = runWithScreenshot();
+
+    $this->actingAs($user)
+        ->delete(route('health-monitor.sites.destroy', $site->id))
+        ->assertRedirect();
+
+    Storage::disk('local')->assertMissing($run->screenshotPath(0));
 });

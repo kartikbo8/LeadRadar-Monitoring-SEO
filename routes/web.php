@@ -49,6 +49,13 @@ Route::middleware('auth')->prefix('health-monitor')->name('health-monitor.')->gr
     Route::patch('/sites/{siteId}', [HealthMonitorController::class, 'update'])
         ->middleware('throttle:5,1')
         ->name('sites.update');
+    Route::post('/sites/{siteId}/fix-preview', [HealthMonitorController::class, 'previewFix'])
+        ->whereNumber('siteId')
+        ->middleware('throttle:10,1')
+        ->name('sites.fix-preview');
+    Route::get('/sites/{siteId}/runs/{runId}/screenshots/{shot}', [HealthMonitorController::class, 'screenshot'])
+        ->whereNumber(['siteId', 'runId', 'shot'])
+        ->name('sites.runs.screenshot');
     Route::get('/sites/{siteId}/runs/{runId}/download', [HealthMonitorController::class, 'downloadReport'])
         ->whereNumber(['siteId', 'runId'])
         ->name('sites.runs.download');

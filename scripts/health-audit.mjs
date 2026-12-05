@@ -16,9 +16,23 @@ const MAX_EXTERNAL_HOSTS = 40;
 const DISCOVERY_PAGES = 5;
 const TABS_PER_VIEWPORT = 3;
 const HOSTNAME_PATTERN = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const MAX_INJECTED_CODE_LENGTH = 20000;
+
+// Fix preview mode: one page at one viewport, rendered as-is and with the user's CSS/JS injected.
+const preview = input.preview ?? null;
 
 if (!host || !address || urls.length === 0 || urls.length > MAX_PAGES || !HOSTNAME_PATTERN.test(host)) {
     throw new Error('Invalid audit input.');
+}
+
+if (preview !== null && (
+    urls.length !== 1
+    || !viewports.some((viewport) => viewport.name === preview.viewport)
+    || typeof preview.css !== 'string' || preview.css.length > MAX_INJECTED_CODE_LENGTH
+    || typeof preview.js !== 'string' || preview.js.length > MAX_INJECTED_CODE_LENGTH
+    || !['load', 'start'].includes(preview.js_timing)
+)) {
+    throw new Error('Invalid fix preview input.');
 }
 
 // Private, loopback, link-local, CGNAT, documentation, multicast and reserved ranges.
@@ -37,6 +51,62 @@ for (const [subnet, prefix] of [
     ['fc00::', 7], ['fe80::', 10], ['ff00::', 8],
 ]) {
     nonPublic.addSubnet(subnet, prefix, 'ipv6');
+}
+
+/** Append the script file, line, and column an error came from so the report can point to it. */
+function withSourceLocation(message, location) {
+    const text = String(message).split('\n')[0].slice(0, 300);
+
+    return location ? `${text} (at ${location.slice(0, 300)})` : text;
+}
+
+/** The first "url:line:column" frame of a browser stack trace, if it has one. */
+function firstStackLocation(stack) {
+    const match = /(https?:\/\/[^\s()]+:\d+:\d+)/.exec(String(stack ?? ''));
+
+    return match ? match[1] : null;
+}
+
+/**
+ * JPEG screenshot as base64. When elements overflow, they are outlined in red, the screen edge is drawn
+ * as a dashed line, and the picture is framed on the first one, including the part past the screen edge.
+ */
+async function captureScreenshot(page, { viewportWidth, viewportHeight, documentWidth }) {
+    const frame = await page.evaluate(({ screenWidth, screenHeight }) => {
+        const marked = [...document.querySelectorAll('[data-leadradar-overflow]')];
+
+        if (marked.length === 0) {
+            return null;
+        }
+
+        for (const element of marked) {
+            element.style.setProperty('outline', '3px solid #e11d48', 'important');
+            element.style.setProperty('outline-offset', '-3px', 'important');
+        }
+
+        const pageHeight = document.documentElement.scrollHeight;
+        const edge = document.createElement('div');
+        edge.style.cssText = `position:absolute;top:0;left:${screenWidth}px;width:0;height:${pageHeight}px;`
+            + 'border-left:2px dashed #e11d48;z-index:2147483647;pointer-events:none;';
+        document.documentElement.append(edge);
+
+        const rect = marked[0].getBoundingClientRect();
+        const centre = rect.top + window.scrollY + rect.height / 2;
+
+        return {
+            y: Math.round(Math.max(0, Math.min(centre - screenHeight / 2, pageHeight - screenHeight))),
+            height: Math.min(screenHeight, pageHeight),
+        };
+    }, { screenWidth: viewportWidth, screenHeight: viewportHeight }).catch(() => null);
+
+    const options = { type: 'jpeg', quality: 55, timeout: 10000 };
+
+    if (frame !== null) {
+        options.fullPage = true;
+        options.clip = { x: 0, y: frame.y, width: Math.min(documentWidth, viewportWidth + 400), height: frame.height };
+    }
+
+    return page.screenshot(options).then((buffer) => buffer.toString('base64')).catch(() => null);
 }
 
 function isPublicIp(ip) {
@@ -79,7 +149,7 @@ const offsiteNavigations = new Map();
  * Load the pages once. Every DNS lookup is pinned by --host-resolver-rules, so the browser can
  * only reach the monitored host and third-party hosts that were verified as public above.
  */
-async function runPass({ allowedHosts, passUrls, passViewports, discovered, navigationTimeout, settleMs, collect }) {
+async function runPass({ allowedHosts, passUrls, passViewports, discovered, navigationTimeout, settleMs, collect, inject = null, screenshot = false }) {
     const rules = [mapRule(host, address)];
     for (const [hostname, ip] of allowedHosts) {
         rules.push(mapRule(hostname, ip));
@@ -104,6 +174,8 @@ async function runPass({ allowedHosts, passUrls, passViewports, discovered, navi
                 hasTouch: viewport.isMobile,
                 serviceWorkers: 'block',
                 acceptDownloads: false,
+                // The site's own Content-Security-Policy would otherwise block the injected fix.
+                bypassCSP: inject !== null,
             });
             const queue = [...passUrls];
 
@@ -165,12 +237,14 @@ async function runPass({ allowedHosts, passUrls, passViewports, discovered, navi
                         const text = message.text();
                         // Resource failures are reported with their URL via the response/requestfailed handlers.
                         if (message.type() === 'error' && !text.startsWith('Failed to load resource') && consoleErrors.length < 10) {
-                            consoleErrors.push(text.slice(0, 300));
+                            const { url: sourceUrl, lineNumber, columnNumber } = message.location();
+                            const location = sourceUrl ? `${sourceUrl}:${lineNumber + 1}:${columnNumber + 1}` : null;
+                            consoleErrors.push(withSourceLocation(text, location));
                         }
                     });
                     page.on('pageerror', (error) => {
                         if (pageErrors.length < 10) {
-                            pageErrors.push(error.message.slice(0, 300));
+                            pageErrors.push(withSourceLocation(error.message, firstStackLocation(error.stack)));
                         }
                     });
                     page.on('response', (response) => {
@@ -202,6 +276,11 @@ async function runPass({ allowedHosts, passUrls, passViewports, discovered, navi
                             return;
                         }
                         const error = request.failure()?.errorText ?? 'Request failed';
+                        // Requests the page or browser cancelled itself (fetch aborts, superseded loads)
+                        // are not resources the website failed to serve.
+                        if (error === 'net::ERR_ABORTED') {
+                            return;
+                        }
                         if (brokenResources.length < 20) {
                             brokenResources.push({
                                 url: request.url().slice(0, 500),
@@ -222,6 +301,19 @@ async function runPass({ allowedHosts, passUrls, passViewports, discovered, navi
 
                 let responseStatus = null;
                 let navigationError = null;
+                let documentStatus = null;
+
+                // Remember the main document's status so it survives a load timeout in page.goto().
+                page.on('response', (response) => {
+                    const request = response.request();
+                    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+                        documentStatus = response.status();
+                    }
+                });
+
+                if (inject?.js && inject.js_timing === 'start') {
+                    await page.addInitScript({ content: inject.js });
+                }
 
                 try {
                     const response = await page.goto(url, { waitUntil: 'load', timeout: navigationTimeout });
@@ -233,7 +325,20 @@ async function runPass({ allowedHosts, passUrls, passViewports, discovered, navi
                     }
                 }
 
+                responseStatus ??= documentStatus;
+
                 await page.waitForTimeout(settleMs);
+
+                if (inject !== null && navigationError === null) {
+                    // Errors thrown by the injected script surface through the pageerror handler.
+                    if (inject.css) {
+                        await page.addStyleTag({ content: inject.css }).catch(() => {});
+                    }
+                    if (inject.js && inject.js_timing !== 'start') {
+                        await page.addScriptTag({ content: inject.js }).catch(() => {});
+                    }
+                    await page.waitForTimeout(500);
+                }
 
                 if (collect) {
                     const dimensions = await page.evaluate(() => {
@@ -254,15 +359,48 @@ async function runPass({ allowedHosts, passUrls, passViewports, discovered, navi
                             return label.slice(0, 120);
                         };
                         const overflowElements = [];
+                        // Fixed elements stretch with the page instead of widening it, and anything inside an
+                        // overflow-clipping ancestor (sliders, carousels) cannot cause sideways scrolling.
+                        const cannotWidenPage = new Map();
+                        const isExcluded = (element) => {
+                            if (!element || element === document.body) {
+                                return false;
+                            }
+                            if (cannotWidenPage.has(element)) {
+                                return cannotWidenPage.get(element);
+                            }
+                            const parent = element.parentElement;
+                            const parentStyle = parent && parent !== document.body ? getComputedStyle(parent) : null;
+                            const excluded = getComputedStyle(element).position === 'fixed'
+                                || (parentStyle !== null && parentStyle.overflowX !== 'visible')
+                                || isExcluded(parent);
+                            cannotWidenPage.set(element, excluded);
+                            return excluded;
+                        };
 
                         if (documentWidth > viewportWidth + 1 && document.body) {
                             for (const element of document.body.querySelectorAll('*')) {
                                 const rect = element.getBoundingClientRect();
-                                const parentRect = element.parentElement?.getBoundingClientRect();
 
-                                if (rect.width > 0 && rect.right > viewportWidth + 1
-                                    && (!parentRect || parentRect.right <= viewportWidth + 1)) {
-                                    overflowElements.push({ element: describe(element), right: Math.round(rect.right) });
+                                if (rect.width === 0 || rect.height === 0 || rect.right <= viewportWidth + 1) {
+                                    continue;
+                                }
+
+                                const parent = element.parentElement;
+                                const parentOverflows = parent && parent !== document.body
+                                    && parent.getBoundingClientRect().right > viewportWidth + 1
+                                    && !isExcluded(parent);
+
+                                if (!parentOverflows && !isExcluded(element)
+                                    && getComputedStyle(element).visibility !== 'hidden') {
+                                    // Marked so the screenshot can outline it.
+                                    element.setAttribute('data-leadradar-overflow', '');
+                                    overflowElements.push({
+                                        element: describe(element),
+                                        right: Math.round(rect.right),
+                                        width: Math.round(rect.width),
+                                        height: Math.round(rect.height),
+                                    });
                                     if (overflowElements.length === 5) {
                                         break;
                                     }
@@ -270,18 +408,33 @@ async function runPass({ allowedHosts, passUrls, passViewports, discovered, navi
                             }
                         }
 
+                        // Wider content clipped by overflow-x: hidden/clip on html (or on body, which passes its
+                        // overflow to the viewport while html's is visible) cannot be scrolled to.
+                        const clips = (element) => element !== null && ['hidden', 'clip'].includes(getComputedStyle(element).overflowX);
+                        const htmlOverflow = getComputedStyle(document.documentElement).overflowX;
+                        const viewportClipped = clips(document.documentElement) || (htmlOverflow === 'visible' && clips(document.body));
+                        const scrollsSideways = documentWidth > viewportWidth + 1 && !viewportClipped;
+
                         return {
                             viewportWidth,
                             documentWidth,
+                            scrollsSideways,
                             overflowElements,
                             title: document.title.slice(0, 300),
+                        viewportHeight: window.innerHeight,
                         };
                     }).catch(() => ({
                         viewportWidth: viewport.width,
                         documentWidth: viewport.width,
+                        scrollsSideways: false,
                         overflowElements: [],
                         title: '',
+                        viewportHeight: viewport.height,
                     }));
+
+                    const overflows = dimensions.documentWidth > dimensions.viewportWidth + 1;
+                    // The audit keeps a picture of every page that overflows; fix previews picture every render.
+                    const wantsScreenshot = navigationError === null && (screenshot || (overflows && dimensions.overflowElements.length > 0));
 
                     pages.push({
                         url,
@@ -290,13 +443,16 @@ async function runPass({ allowedHosts, passUrls, passViewports, discovered, navi
                         navigation_error: navigationError,
                         title: dimensions.title,
                         viewport_width: dimensions.viewportWidth,
+                        viewport_height: viewport.height,
                         document_width: dimensions.documentWidth,
-                        horizontal_overflow: dimensions.documentWidth > dimensions.viewportWidth + 1,
+                        horizontal_overflow: overflows,
+                        scrolls_sideways: dimensions.scrollsSideways,
                         overflow_elements: dimensions.overflowElements,
                         console_errors: consoleErrors,
                         page_errors: pageErrors,
                         failed_requests: failedRequests,
                         broken_resources: brokenResources,
+                        screenshot: wantsScreenshot ? await captureScreenshot(page, dimensions) : null,
                     });
                 }
 
@@ -339,6 +495,15 @@ for (let round = 0; round < 2; round++) {
         const ip = await resolvePublicHost(hostname);
         ip ? allowedHosts.set(hostname, ip) : rejectedHosts.add(hostname);
     }
+}
+
+if (preview !== null) {
+    const previewViewports = viewports.filter((viewport) => viewport.name === preview.viewport);
+    const renderPass = (inject) => runPass({ allowedHosts, passUrls: urls, passViewports: previewViewports, discovered: null, navigationTimeout: 15000, settleMs: 1000, collect: true, inject, screenshot: true });
+    const [[before], [after]] = await Promise.all([renderPass(null), renderPass(preview)]);
+
+    process.stdout.write(JSON.stringify({ before, after }));
+    process.exit(0);
 }
 
 const pages = await runPass({ allowedHosts, passUrls: urls, passViewports: viewports, discovered: null, navigationTimeout: 15000, settleMs: 1000, collect: true });
