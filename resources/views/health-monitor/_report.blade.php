@@ -1,6 +1,22 @@
 {{-- Full health report for one completed run (results['report'] version 2). --}}
 @php
     $report = $run->results['report'];
+    // "Test a fix" needs the live dashboard; the downloaded offline report leaves it out.
+    $fixPreviewEndpoint = ($canTestFixes ?? false) ? route('health-monitor.sites.fix-preview', $run->monitored_site_id) : null;
+    // Dashboard images load through the owner-only route; the offline download embeds them.
+    $inlineScreenshots ??= false;
+    $screenshotSrc = function (?int $shot) use ($run, $inlineScreenshots): ?string {
+        $disk = \Illuminate\Support\Facades\Storage::disk('local');
+
+        if ($shot === null || ! $disk->exists($run->screenshotPath($shot))) {
+            return null;
+        }
+
+        return $inlineScreenshots
+            ? 'data:image/jpeg;base64,'.base64_encode($disk->get($run->screenshotPath($shot)))
+            : route('health-monitor.sites.runs.screenshot', ['siteId' => $run->monitored_site_id, 'runId' => $run->id, 'shot' => $shot]);
+    };
+    $fixButtonClass ='mt-2 inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-white px-2 py-1 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-indigo-200';
     $summary = $report['summary'];
     $links = $report['links'];
     $devices = ['mobile' => 'Mobile', 'tablet' => 'Tablet', 'desktop' => 'Desktop'];
@@ -63,7 +79,7 @@
                 ->where('status', 'overflow')
                 ->flatMap(fn ($row) => collect($row['elements'])->map(fn ($element) => ['element' => $element, 'url' => $row['url'], 'device' => $row['device']]))
                 ->groupBy('element')
-                ->map(fn ($hits) => ['pages' => $hits->pluck('url')->unique()->count(), 'devices' => $hits->pluck('device')->unique()->values()->all()])
+                ->map(fn ($hits) => ['pages' => $hits->pluck('url')->unique()->count(), 'devices' => $hits->pluck('device')->unique()->values()->all(), 'first' => $hits->first()])
                 ->filter(fn ($cause) => $cause['pages'] >= 3)
                 ->sortByDesc('pages');
         @endphp
@@ -75,6 +91,9 @@
                         <li class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                             <code class="break-all rounded bg-white px-1.5 py-0.5 font-mono text-[11px] text-slate-800">{{ $element }}</code>
                             <span class="text-amber-900">goes off-screen on {{ $cause['pages'] }} {{ $cause['pages'] === 1 ? 'page' : 'pages' }} ({{ implode(', ', $cause['devices']) }})</span>
+                            @if($fixPreviewEndpoint !== null)
+                                <button type="button" class="{{ str_replace('mt-2 ', '', $fixButtonClass) }}" data-fix-preview data-endpoint="{{ $fixPreviewEndpoint }}" data-url="{{ $cause['first']['url'] }}" data-viewport="{{ $cause['first']['device'] }}" data-issue="{{ $element }} goes off-screen on {{ $cause['pages'] }} pages. Testing on {{ $pathOf($cause['first']['url']) }}; the same fix applies to every page." data-selector="{{ $element }}">Test a fix</button>
+                            @endif
                         </li>
                     @endforeach
                 </ul>
@@ -96,13 +115,35 @@
                                 </div>
                                 @if($row['status'] !== 'ok')
                                     <p class="mt-1.5 text-xs leading-5 text-slate-600">{{ $row['detail'] }}</p>
+                                    @isset($row['screen'])
+                                        <p class="mt-1 text-[11px] text-slate-500">Screen {{ $row['screen']['width'] }} × {{ $row['screen']['height'] }} px · page content {{ $row['screen']['page_width'] }} px wide</p>
+                                    @endisset
                                     @if($row['elements'] !== [])
                                         <p class="mt-1 text-[11px] font-medium text-slate-500">Elements going off-screen:</p>
-                                        <ul class="mt-0.5 grid gap-0.5">
-                                            @foreach($row['elements'] as $element)
-                                                <li class="break-all font-mono text-[11px] text-slate-700">{{ $element }}</li>
+                                        <ul class="mt-0.5 grid gap-1">
+                                            @foreach($row['element_sizes'] ?? array_map(fn ($element) => ['element' => $element], $row['elements']) as $element)
+                                                <li class="text-[11px]">
+                                                    <span class="break-all font-mono text-slate-700">{{ $element['element'] }}</span>
+                                                    @isset($element['width'])
+                                                        <span class="block text-slate-500">{{ $element['width'] }} × {{ $element['height'] }} px (width × height){{ isset($row['screen']) && $element['right'] > $row['screen']['width'] ? ' · sticks out '.($element['right'] - $row['screen']['width']).' px' : '' }}</span>
+                                                    @endisset
+                                                </li>
                                             @endforeach
                                         </ul>
+                                    @endif
+                                    @if($imageSrc = $screenshotSrc($row['screenshot'] ?? null))
+                                        @php($imageAlt = 'Screenshot of '.$pathOf($url).' on '.$deviceLabel.', off-screen element outlined in red; dashed line is the screen edge')
+                                        @if($inlineScreenshots)
+                                            <img src="{{ $imageSrc }}" alt="{{ $imageAlt }}" class="mt-2 max-h-64 w-full rounded-md border border-slate-200 bg-slate-50 object-contain object-top">
+                                        @else
+                                            <a href="{{ $imageSrc }}" target="_blank" rel="noopener" class="mt-2 block" title="Open full size">
+                                                <img src="{{ $imageSrc }}" alt="{{ $imageAlt }}" loading="lazy" class="max-h-64 w-full rounded-md border border-slate-200 bg-slate-50 object-contain object-top transition hover:opacity-90">
+                                            </a>
+                                        @endif
+                                        <p class="mt-1 text-[10px] text-slate-500">Red box: the element · dashed line: edge of the screen</p>
+                                    @endif
+                                    @if($fixPreviewEndpoint !== null && $row['status'] === 'overflow')
+                                        <button type="button" class="{{ $fixButtonClass }}" data-fix-preview data-endpoint="{{ $fixPreviewEndpoint }}" data-url="{{ $url }}" data-viewport="{{ $deviceKey }}" data-issue="{{ $row['detail'] }}{{ $row['elements'] !== [] ? ' Off-screen: '.implode(', ', $row['elements']) : '' }}" data-selector="{{ $row['elements'][0] ?? '' }}">Test a fix</button>
                                     @endif
                                 @endif
                             </div>
@@ -179,6 +220,9 @@
     <section id="errors-{{ $run->id }}" class="rounded-xl border border-slate-200 p-4 sm:p-5">
         <h5 class="text-sm font-semibold text-slate-950">Page errors</h5>
         <p class="mt-1 text-xs text-slate-500">JavaScript errors and images, CSS or scripts that failed to load while the pages were open in the browser.</p>
+        @if(count($report['errors']) > 0)
+            <p class="mt-1 text-xs text-slate-500">"at file:line:column" shows where the error happened. Open the page, press F12, and find that file in the Sources tab.</p>
+        @endif
 
         @if($errorCount === 0)
             <p class="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">No script errors or failed files were found on the tested pages.</p>
@@ -188,6 +232,9 @@
                     <li class="rounded-lg border border-amber-200 bg-amber-50 p-3">
                         <p class="break-words font-mono text-xs text-amber-950">{{ $error['message'] }}</p>
                         <p class="mt-1 text-xs text-slate-600">On {{ collect($error['pages'])->map($pathOf)->implode(', ') }} · {{ implode(', ', $error['devices']) }}</p>
+                        @if($fixPreviewEndpoint !== null && $error['pages'] !== [])
+                            <button type="button" class="{{ $fixButtonClass }}" data-fix-preview data-endpoint="{{ $fixPreviewEndpoint }}" data-url="{{ $error['pages'][0] }}" data-viewport="{{ $error['devices'][0] ?? 'desktop' }}" data-issue="{{ $error['message'] }}">Test a fix</button>
+                        @endif
                     </li>
                 @endforeach
                 @foreach($report['broken_resources'] as $resource)

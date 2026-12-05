@@ -1,1 +1,175 @@
-//
+/**
+ * Health monitor "Test a fix" popup: sends the user's CSS/JS to the server, which renders the page
+ * with and without it in a temporary browser, then shows the two side by side.
+ */
+const dialog = document.getElementById('fix-preview-dialog');
+
+if (dialog) {
+    const form = document.getElementById('fix-preview-form');
+    const submitButton = document.getElementById('fix-preview-submit');
+    const loading = document.getElementById('fix-preview-loading');
+    const errorBox = document.getElementById('fix-preview-error');
+    const result = document.getElementById('fix-preview-result');
+    const verdictBox = document.getElementById('fix-preview-verdict');
+    let endpoint = '';
+    let currentIssue = '';
+
+    const verdicts = {
+        works: ['Your fix works: the problem is gone and nothing new broke.', 'border-emerald-200 bg-emerald-50 text-emerald-900'],
+        clean: ['No problems were found with or without your fix, and nothing broke.', 'border-emerald-200 bg-emerald-50 text-emerald-900'],
+        partial: ['Your fix helps, but some problems remain. Compare the details below.', 'border-amber-200 bg-amber-50 text-amber-950'],
+        no_change: ['No change: the same problems are still there. Check the selector or try different code.', 'border-amber-200 bg-amber-50 text-amber-950'],
+        breaks: ['Careful: your fix caused new problems on this page. Do not publish it as it is.', 'border-rose-200 bg-rose-50 text-rose-900'],
+    };
+
+    const pathOf = (url) => {
+        try {
+            const parsed = new URL(url);
+
+            return parsed.pathname + parsed.search;
+        } catch {
+            return url;
+        }
+    };
+
+    const showError = (message) => {
+        errorBox.textContent = message;
+        errorBox.hidden = false;
+    };
+
+    const addProblem = (list, text, className) => {
+        const item = document.createElement('li');
+        item.className = `break-words rounded-md px-2 py-1 font-mono text-[11px] ${className}`;
+        item.textContent = text;
+        list.append(item);
+    };
+
+    const renderSide = (side, render, newErrors) => {
+        const panel = result.querySelector(`[data-side="${side}"]`);
+        const width = panel.querySelector('[data-field="width"]');
+        const screenshot = panel.querySelector('[data-field="screenshot"]');
+        const problems = panel.querySelector('[data-field="problems"]');
+
+        problems.replaceChildren();
+
+        if (render.navigation_error) {
+            width.textContent = 'The page did not load.';
+            addProblem(problems, render.navigation_error, 'bg-rose-50 text-rose-900');
+        } else {
+            const extra = render.document_width - render.viewport_width;
+            const clipped = !render.horizontal_overflow && extra > 1;
+            width.textContent = render.horizontal_overflow
+                ? `Page is ${render.document_width}px wide on a ${render.viewport_width}px screen: ${extra}px too wide, scrolls sideways.`
+                : clipped
+                    ? `No sideways scrolling on the ${render.viewport_width}px screen, but ${extra}px of content is hidden past the edge. Check the screenshot that nothing important is cut off.`
+                    : `Page fits the ${render.viewport_width}px screen.`;
+        }
+
+        screenshot.hidden = !render.screenshot;
+        screenshot.src = render.screenshot ? `data:image/jpeg;base64,${render.screenshot}` : '';
+
+        for (const { element, width: elementWidth, height: elementHeight } of render.overflow_elements) {
+            const size = ` (${elementWidth} × ${elementHeight} px)`;
+            render.horizontal_overflow
+                ? addProblem(problems, `Off-screen: ${element}${size}`, 'bg-amber-50 text-amber-950')
+                : addProblem(problems, `Cut off at the screen edge: ${element}${size}`, 'bg-slate-100 text-slate-700');
+        }
+        for (const error of render.errors) {
+            const isNew = newErrors.includes(error);
+            addProblem(problems, `${isNew ? 'NEW error: ' : 'Error: '}${error}`, isNew ? 'bg-rose-100 text-rose-900' : 'bg-amber-50 text-amber-950');
+        }
+        if (render.broken_resources > 0) {
+            addProblem(problems, `${render.broken_resources} file(s) failed to load`, 'bg-amber-50 text-amber-950');
+        }
+        if (problems.children.length === 0 && !render.navigation_error) {
+            addProblem(problems, 'No problems found', 'bg-emerald-50 text-emerald-900');
+        }
+    };
+
+    document.addEventListener('click', (event) => {
+        const trigger = event.target.closest('[data-fix-preview]');
+
+        if (!trigger) {
+            return;
+        }
+
+        endpoint = trigger.dataset.endpoint;
+        form.elements.url.value = trigger.dataset.url;
+        form.elements.viewport.value = trigger.dataset.viewport;
+        document.getElementById('fix-preview-target').textContent = `${pathOf(trigger.dataset.url)} · ${trigger.dataset.viewport}`;
+        document.getElementById('fix-preview-issue').textContent = trigger.dataset.issue;
+
+        // Keep the code while the user retries the same issue; start fresh for a different one.
+        if (currentIssue !== trigger.dataset.issue + trigger.dataset.url) {
+            currentIssue = trigger.dataset.issue + trigger.dataset.url;
+            form.elements.css.value = '';
+            form.elements.js.value = '';
+            result.hidden = true;
+        }
+
+        const selector = trigger.dataset.selector;
+        form.elements.css.placeholder = selector
+            ? `/* Example for the element going off-screen */\n${selector} {\n    max-width: 100%;\n    box-sizing: border-box;\n}`
+            : '/* Example */\n.my-element {\n    max-width: 100%;\n}';
+
+        errorBox.hidden = true;
+        dialog.showModal();
+    });
+
+    dialog.addEventListener('click', (event) => {
+        if (event.target === dialog || event.target.closest('[data-fix-preview-close]')) {
+            dialog.close();
+        }
+    });
+
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        errorBox.hidden = true;
+
+        if (form.elements.css.value.trim() === '' && form.elements.js.value.trim() === '') {
+            showError('Enter some CSS or JavaScript to test.');
+            return;
+        }
+
+        submitButton.disabled = true;
+        submitButton.textContent = 'Testing…';
+        loading.hidden = false;
+
+        try {
+            const response = await fetch(endpoint, {
+                method: 'POST',
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                body: new FormData(form),
+            });
+            const data = await response.json().catch(() => ({}));
+
+            if (!response.ok) {
+                const firstValidationError = data.errors ? Object.values(data.errors).flat()[0] : null;
+                const fallback = {
+                    419: 'Your session expired. Refresh the page and try again.',
+                    429: 'Too many tests in a short time. Wait a minute and try again.',
+                }[response.status] ?? 'The test could not run. Try again.';
+
+                showError(firstValidationError ?? data.message ?? fallback);
+                return;
+            }
+
+            const [text, classes] = verdicts[data.verdict] ?? verdicts.no_change;
+            verdictBox.className = `rounded-lg border px-3 py-2 text-sm font-medium ${classes}`;
+            verdictBox.textContent = data.new_errors.length > 0
+                ? `${text} (${data.new_errors.length} new error${data.new_errors.length === 1 ? '' : 's'})`
+                : text;
+
+            renderSide('before', data.before, []);
+            renderSide('after', data.after, data.new_errors);
+            result.hidden = false;
+            result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } catch {
+            showError('Could not reach the server. Check your connection and try again.');
+        } finally {
+            submitButton.disabled = false;
+            submitButton.textContent = 'Run test';
+            loading.hidden = true;
+        }
+    });
+}

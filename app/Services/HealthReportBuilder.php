@@ -50,6 +50,19 @@ class HealthReportBuilder
                     'status' => 'overflow',
                     'detail' => 'Content is '.$extra.'px wider than the '.($page['viewport_width'] ?? '?').'px screen, so the page scrolls sideways.',
                     'elements' => $elements,
+                    'screen' => [
+                        'width' => (int) ($page['viewport_width'] ?? 0),
+                        'height' => (int) ($page['viewport_height'] ?? 0),
+                        'page_width' => (int) ($page['document_width'] ?? 0),
+                    ],
+                    'element_sizes' => array_values(array_map(fn (array $element): array => [
+                        'element' => (string) $element['element'],
+                        'width' => (int) ($element['width'] ?? 0),
+                        'height' => (int) ($element['height'] ?? 0),
+                        'right' => (int) ($element['right'] ?? 0),
+                    ], array_filter($page['overflow_elements'] ?? [], fn (mixed $element): bool => is_array($element) && isset($element['element'])))),
+                    // Index of the saved screenshot file for this render (see RunMonitoredSiteHealthCheck).
+                    'screenshot' => is_int($page['screenshot'] ?? null) ? $page['screenshot'] : null,
                 ];
                 $issues[] = $this->issue(
                     'horizontal_overflow',

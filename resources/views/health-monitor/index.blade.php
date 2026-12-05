@@ -227,7 +227,7 @@
                                             <span aria-hidden="true">↓</span> Download report
                                         </a>
                                     </div>
-                                    @include('health-monitor._report', ['run' => $run])
+                                    @include('health-monitor._report', ['run' => $run, 'canTestFixes' => $site->verified_at !== null])
                                 @elseif($run->status === 'completed' && is_array($run->results))
                                     <p class="mt-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs leading-5 text-slate-600">This is an older, basic report. It was made before the scanner loaded the site's CDN files, so JavaScript errors listed here may not be real. Run a new check for the full report.</p>
                                 @if($run->status === 'completed' && is_array($run->results))
@@ -272,4 +272,73 @@
             @endforelse
         </section>
     </div>
+
+    {{-- "Test a fix" popup: runs the user's CSS/JS on one page in a temporary browser (resources/js/app.js). --}}
+    <dialog id="fix-preview-dialog" aria-labelledby="fix-preview-title" class="m-auto max-h-[calc(100dvh-2rem)] w-[min(64rem,calc(100%-2rem))] overflow-y-auto rounded-2xl bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/50">
+        <form id="fix-preview-form" class="grid gap-4 p-5 sm:p-6">
+            @csrf
+            <input type="hidden" name="url">
+            <div class="flex items-start justify-between gap-4">
+                <div class="min-w-0">
+                    <h2 id="fix-preview-title" class="text-lg font-semibold text-slate-950">Test a fix</h2>
+                    <p id="fix-preview-target" class="mt-0.5 break-all text-xs text-slate-600"></p>
+                </div>
+                <button type="button" data-fix-preview-close class="shrink-0 rounded-lg px-2 py-1 text-lg leading-none text-slate-500 transition hover:bg-slate-100 hover:text-slate-900" aria-label="Close">×</button>
+            </div>
+
+            <p id="fix-preview-issue" class="break-words rounded-lg border border-amber-200 bg-amber-50 p-3 font-mono text-xs text-amber-950"></p>
+            <p class="text-xs leading-5 text-slate-600">Write the CSS or JavaScript you plan to add. It runs only in a temporary browser on the LeadRadar server, next to an untouched copy of the page, so you can compare them. <span class="font-semibold">Nothing is changed on your live website.</span></p>
+
+            <div class="grid gap-3 md:grid-cols-2">
+                <label class="grid gap-1.5">
+                    <span class="text-xs font-semibold text-slate-700">CSS</span>
+                    <textarea name="css" rows="9" spellcheck="false" class="w-full rounded-lg border border-slate-300 bg-slate-50 p-2.5 font-mono text-xs text-slate-900 focus:border-indigo-400 focus:outline-none focus:ring-4 focus:ring-indigo-100"></textarea>
+                </label>
+                <label class="grid gap-1.5">
+                    <span class="text-xs font-semibold text-slate-700">JavaScript</span>
+                    <textarea name="js" rows="9" spellcheck="false" placeholder="// Optional, e.g. code that fixes a script error" class="w-full rounded-lg border border-slate-300 bg-slate-50 p-2.5 font-mono text-xs text-slate-900 focus:border-indigo-400 focus:outline-none focus:ring-4 focus:ring-indigo-100"></textarea>
+                </label>
+            </div>
+
+            <div class="flex flex-wrap items-end gap-x-6 gap-y-3">
+                <label class="grid gap-1.5">
+                    <span class="text-xs font-semibold text-slate-700">Screen size</span>
+                    <select name="viewport" class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-indigo-400 focus:outline-none focus:ring-4 focus:ring-indigo-100">
+                        <option value="mobile">Mobile (390px)</option>
+                        <option value="tablet">Tablet (768px)</option>
+                        <option value="desktop">Desktop (1440px)</option>
+                    </select>
+                </label>
+                <fieldset class="grid gap-1.5">
+                    <legend class="mb-1.5 text-xs font-semibold text-slate-700">Run the JavaScript</legend>
+                    <div class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-700">
+                        <label class="inline-flex items-center gap-1.5"><input type="radio" name="js_timing" value="load" checked> after the page loads</label>
+                        <label class="inline-flex items-center gap-1.5"><input type="radio" name="js_timing" value="start"> before the page's own scripts</label>
+                    </div>
+                </fieldset>
+            </div>
+
+            <p id="fix-preview-error" hidden class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800"></p>
+
+            <div class="flex flex-wrap items-center gap-3">
+                <button type="submit" id="fix-preview-submit" class="rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-200 disabled:cursor-wait disabled:opacity-60">Run test</button>
+                <p id="fix-preview-loading" hidden class="text-xs text-slate-600">Opening the page in a real browser, with and without your fix. This usually takes 15–45 seconds…</p>
+            </div>
+        </form>
+
+        <div id="fix-preview-result" hidden class="border-t border-slate-200 p-5 sm:p-6">
+            <p id="fix-preview-verdict" class="rounded-lg border px-3 py-2 text-sm font-medium"></p>
+            <div class="mt-4 grid gap-4 md:grid-cols-2">
+                @foreach(['before' => 'Now (without your fix)', 'after' => 'With your fix'] as $side => $sideLabel)
+                    <div data-side="{{ $side }}" class="min-w-0 rounded-xl border border-slate-200 p-3">
+                        <p class="text-xs font-semibold text-slate-800">{{ $sideLabel }}</p>
+                        <p data-field="width" class="mt-1 text-xs text-slate-600"></p>
+                        <img data-field="screenshot" alt="Screenshot: {{ strtolower($sideLabel) }}" hidden class="mt-2 max-h-96 w-full rounded-lg border border-slate-100 bg-slate-50 object-contain object-top">
+                        <ul data-field="problems" class="mt-2 grid gap-1"></ul>
+                    </div>
+                @endforeach
+            </div>
+            <p class="mt-3 text-xs leading-5 text-slate-600">When the fix works, add the same code to your website (in Webflow: Site settings or Page settings → Custom code), publish, and run a new check to confirm it on every page.</p>
+        </div>
+    </dialog>
 </main>

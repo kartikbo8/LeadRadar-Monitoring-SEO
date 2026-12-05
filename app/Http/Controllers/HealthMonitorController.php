@@ -7,18 +7,23 @@ use App\Jobs\RunMonitoredSiteHealthCheck;
 use App\Models\MonitoredSite;
 use App\Services\DomainOwnershipVerifier;
 use App\Services\MetaTagOwnershipVerifier;
+use App\Services\PlaywrightResponsiveAuditService;
 use App\Services\PublicHostResolver;
 use App\Services\WebsiteAuditService;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\HeaderUtils;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
 class HealthMonitorController extends Controller
@@ -113,6 +118,7 @@ class HealthMonitorController extends Controller
                 'last_scanned_at' => null,
             ]);
         });
+        Storage::disk('local')->deleteDirectory(MonitoredSite::screenshotDirectory($site->id));
 
         return back()->with('status', 'Domain changed. Add the new DNS TXT record shown below, then verify the domain.');
     }
@@ -195,6 +201,61 @@ class HealthMonitorController extends Controller
     }
 
     /**
+     * Test a CSS/JS fix on one page in a temporary browser and compare it with the page as it is now.
+     */
+    public function previewFix(Request $request, int $siteId, PlaywrightResponsiveAuditService $browserAudit): JsonResponse
+    {
+        $site = $this->siteForUser($request, $siteId);
+
+        if ($site->verified_at === null) {
+            return response()->json(['message' => 'Verify this domain before testing fixes.'], 403);
+        }
+
+        $validated = $request->validate([
+            'url' => ['required', 'string', 'max:2048'],
+            'viewport' => ['required', Rule::in(['mobile', 'tablet', 'desktop'])],
+            'css' => ['nullable', 'string', 'max:20000', 'required_without:js'],
+            'js' => ['nullable', 'string', 'max:20000'],
+            'js_timing' => ['required', Rule::in(['load', 'start'])],
+        ], [
+            'css.required_without' => 'Enter some CSS or JavaScript to test.',
+        ]);
+
+        set_time_limit(PlaywrightResponsiveAuditService::PREVIEW_TIMEOUT_SECONDS + 30);
+
+        try {
+            $result = $browserAudit->previewFix(
+                $site->host,
+                $validated['url'],
+                $validated['viewport'],
+                $validated['css'] ?? '',
+                $validated['js'] ?? '',
+                $validated['js_timing'],
+            );
+        } catch (WebsiteAuditException|RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+
+        return response()->json($result);
+    }
+
+    /**
+     * Screenshot of one browser render from a run, visible only to the site's owner.
+     */
+    public function screenshot(Request $request, int $siteId, int $runId, int $shot): StreamedResponse
+    {
+        $run = $this->siteForUser($request, $siteId)->runs()->findOrFail($runId);
+        $path = $run->screenshotPath($shot);
+
+        abort_unless(Storage::disk('local')->exists($path), 404);
+
+        return Storage::disk('local')->response($path, headers: [
+            'Content-Type' => 'image/jpeg',
+            'Cache-Control' => 'private, max-age=86400',
+        ]);
+    }
+
+    /**
      * Download a completed health report as a self-contained HTML file that opens offline and prints to PDF.
      */
     public function downloadReport(Request $request, int $siteId, int $runId): Response
@@ -214,6 +275,7 @@ class HealthMonitorController extends Controller
             'site' => $site,
             'run' => $run,
             'styles' => $styles,
+            'inlineScreenshots' => true,
         ])->render();
 
         $reportDate = ($run->scanned_at ?? $run->created_at)->format('Y-m-d');
@@ -248,6 +310,7 @@ class HealthMonitorController extends Controller
     public function destroy(Request $request, int $siteId): RedirectResponse
     {
         $this->siteForUser($request, $siteId)->delete();
+        Storage::disk('local')->deleteDirectory(MonitoredSite::screenshotDirectory($siteId));
 
         return back()->with('status', 'Monitored website and its run history removed.');
     }
