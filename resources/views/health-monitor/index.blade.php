@@ -253,6 +253,10 @@
                                         <p class="mt-3 text-xs leading-5 text-slate-500">{{ $run->results['browser']['blocked_external_requests'] }} cross-origin request(s) were blocked by the scanner's safety policy. External CDN assets and integrations were not tested.</p>
                                     @endif
 
+                                    @if(($run->results['browser']['unchecked_pages'] ?? 0) > 0)
+                                        <p class="mt-3 text-xs leading-5 text-amber-700">The site loaded slowly, so {{ $run->results['browser']['unchecked_pages'] }} page/screen-size check(s) were skipped to finish in time. The rest of the report is complete.</p>
+                                    @endif
+
                                     <p class="mt-3 text-xs leading-5 text-slate-500">
                                         Browser rendering covers up to three crawled pages at mobile, tablet, and desktop viewport sizes. Passive indicators can flag visible defacement wording and page or resource errors, but this is not a malware scan or a guarantee that every interaction is responsive or that the site is uncompromised.
                                     </p>

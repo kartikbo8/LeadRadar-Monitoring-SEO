@@ -17,6 +17,13 @@ const DISCOVERY_PAGES = 5;
 const TABS_PER_VIEWPORT = 3;
 const HOSTNAME_PATTERN = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const MAX_INJECTED_CODE_LENGTH = 20000;
+// The PHP side kills the process after 240 seconds. No new page is started after this budget,
+// so slow sites return the pages already checked instead of nothing.
+const SCAN_BUDGET_MS = 170000;
+const scanDeadline = Date.now() + SCAN_BUDGET_MS;
+// Overflows are usually site-wide (header, footer), so one picture per element is enough.
+const MAX_SCREENSHOTS_PER_VIEWPORT = 8;
+let uncheckedPages = 0;
 
 // Fix preview mode: one page at one viewport, rendered as-is and with the user's CSS/JS injected.
 const preview = input.preview ?? null;
@@ -99,7 +106,7 @@ async function captureScreenshot(page, { viewportWidth, viewportHeight, document
         };
     }, { screenWidth: viewportWidth, screenHeight: viewportHeight }).catch(() => null);
 
-    const options = { type: 'jpeg', quality: 55, timeout: 10000 };
+    const options = { type: 'jpeg', quality: 55, timeout: 6000 };
 
     if (frame !== null) {
         options.fullPage = true;
@@ -178,9 +185,16 @@ async function runPass({ allowedHosts, passUrls, passViewports, discovered, navi
                 bypassCSP: inject !== null,
             });
             const queue = [...passUrls];
+            const picturedElements = new Set();
 
             await Promise.all(Array.from({ length: Math.min(TABS_PER_VIEWPORT, queue.length) }, async () => {
             while (queue.length > 0) {
+                if (collect && Date.now() > scanDeadline) {
+                    uncheckedPages += queue.length;
+                    queue.length = 0;
+                    break;
+                }
+
                 const url = queue.shift();
                 const page = await context.newPage();
                 const consoleErrors = [];
@@ -434,7 +448,13 @@ async function runPass({ allowedHosts, passUrls, passViewports, discovered, navi
 
                     const overflows = dimensions.documentWidth > dimensions.viewportWidth + 1;
                     // The audit keeps a picture of every page that overflows; fix previews picture every render.
-                    const wantsScreenshot = navigationError === null && (screenshot || (overflows && dimensions.overflowElements.length > 0));
+                    const firstOverflow = dimensions.overflowElements[0]?.element;
+                    const isNewOverflow = overflows && firstOverflow !== undefined && !picturedElements.has(firstOverflow)
+                        && picturedElements.size < MAX_SCREENSHOTS_PER_VIEWPORT && Date.now() < scanDeadline;
+                    const wantsScreenshot = navigationError === null && (screenshot || isNewOverflow);
+                    if (isNewOverflow) {
+                        picturedElements.add(firstOverflow);
+                    }
 
                     pages.push({
                         url,
@@ -511,6 +531,7 @@ const pages = await runPass({ allowedHosts, passUrls: urls, passViewports: viewp
 process.stdout.write(JSON.stringify({
     pages,
     blocked_external_requests: blockedExternalRequests,
+    unchecked_pages: uncheckedPages,
     external_hosts: [...externalHostTypes].map(([hostname, types]) => ({ host: hostname, types: [...types].sort() })),
     offsite_navigations: [...offsiteNavigations.values()],
 }));

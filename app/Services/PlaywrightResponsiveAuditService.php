@@ -22,7 +22,7 @@ class PlaywrightResponsiveAuditService
 
     /**
      * @param  list<string>  $urls
-     * @return array{pages: list<array<string, mixed>>, blocked_external_requests: int, external_hosts: list<array{host: string, types: list<string>}>, offsite_navigations: list<array{from: string, to: string}>}
+     * @return array{pages: list<array<string, mixed>>, blocked_external_requests: int, unchecked_pages: int, external_hosts: list<array{host: string, types: list<string>}>, offsite_navigations: list<array{from: string, to: string}>}
      */
     public function scan(string $host, array $urls): array
     {
@@ -73,6 +73,7 @@ class PlaywrightResponsiveAuditService
         return [
             'pages' => $result['pages'],
             'blocked_external_requests' => (int) ($result['blocked_external_requests'] ?? 0),
+            'unchecked_pages' => (int) ($result['unchecked_pages'] ?? 0),
             'external_hosts' => is_array($result['external_hosts'] ?? null) ? $result['external_hosts'] : [],
             'offsite_navigations' => is_array($result['offsite_navigations'] ?? null) ? $result['offsite_navigations'] : [],
         ];
