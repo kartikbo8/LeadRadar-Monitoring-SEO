@@ -285,8 +285,8 @@ it('does not request data for a property the Google account cannot access', func
 });
 
 it('rejects a ranking target that is not an HTTP or HTTPS page URL', function () {
-        $this->get('/search-console?query=chairs&page=javascript%3Aalert%281%29')
-            ->assertSessionHasErrors('page');
+    $this->get('/search-console?query=chairs&page=javascript%3Aalert%281%29')
+        ->assertSessionHasErrors('page');
 });
 
 it('loads Search Console query and page data from the Google API', function () {
@@ -392,3 +392,23 @@ it('surfaces Search Console permission errors without hiding them', function () 
     expect(fn () => app(GoogleSearchConsoleService::class)->listSites(validSearchConsoleToken()))
         ->toThrow(SearchConsoleException::class, 'Google denied access to this Search Console property.');
 });
+
+it('explains which Google setting caused a permission error', function (array $error, string $expectedMessage) {
+    configuredGoogleSearchConsole();
+    Http::preventStrayRequests();
+    Http::fake([
+        'www.googleapis.com/webmasters/v3/sites' => Http::response(['error' => $error], 403),
+    ]);
+
+    expect(fn () => app(GoogleSearchConsoleService::class)->listSites(validSearchConsoleToken()))
+        ->toThrow(SearchConsoleException::class, $expectedMessage);
+})->with([
+    'API disabled' => [
+        ['code' => 403, 'status' => 'PERMISSION_DENIED', 'details' => [['reason' => 'SERVICE_DISABLED']]],
+        'The Google Search Console API is not enabled',
+    ],
+    'scope not granted' => [
+        ['code' => 403, 'errors' => [['reason' => 'insufficientPermissions']]],
+        'tick the Search Console permission box',
+    ],
+]);

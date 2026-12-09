@@ -173,3 +173,78 @@ if (dialog) {
         }
     });
 }
+
+/**
+ * Domain overview: shows that a scan is running, and lets the user sort, filter and export the scanned pages.
+ */
+const scanForm = document.querySelector('[data-scan-form]');
+
+if (scanForm) {
+    scanForm.addEventListener('submit', () => {
+        const button = scanForm.querySelector('[data-scan-button]');
+        button.disabled = true;
+        button.querySelector('[data-scan-label]').textContent = 'Scanning… this can take up to 30 seconds';
+    });
+
+    // Coming back with the browser's Back button would otherwise show a stuck "Scanning…" button.
+    window.addEventListener('pageshow', () => {
+        const button = scanForm.querySelector('[data-scan-button]');
+        button.disabled = false;
+        button.querySelector('[data-scan-label]').textContent = 'Analyze website';
+    });
+}
+
+const pageList = document.querySelector('[data-page-list]');
+
+if (pageList) {
+    const cards = [...pageList.querySelectorAll('[data-page-card]')];
+    const sortSelect = pageList.querySelector('[data-page-sort]');
+    const filterBox = pageList.querySelector('[data-page-filter]');
+    const emptyNote = pageList.querySelector('[data-page-empty]');
+    const sorters = {
+        order: (a, b) => a.dataset.order - b.dataset.order,
+        score: (a, b) => a.dataset.score - b.dataset.score || a.dataset.order - b.dataset.order,
+        'words-desc': (a, b) => b.dataset.words - a.dataset.words,
+        'words-asc': (a, b) => a.dataset.words - b.dataset.words,
+    };
+
+    const update = () => {
+        const sorted = [...cards].sort(sorters[sortSelect.value] ?? sorters.order);
+        let visible = 0;
+
+        for (const card of sorted) {
+            const show = !filterBox.checked || card.dataset.problems !== '';
+            card.hidden = !show;
+            visible += show ? 1 : 0;
+            pageList.append(card);
+        }
+
+        emptyNote.hidden = visible > 0;
+        emptyNote.classList.toggle('hidden', visible > 0);
+    };
+
+    sortSelect.addEventListener('change', update);
+    filterBox.addEventListener('change', update);
+
+    const exportButton = pageList.querySelector('[data-page-export]');
+    exportButton.addEventListener('click', () => {
+        // Quote every cell, and stop spreadsheet apps from running cells that start like a formula.
+        const cell = (value) => {
+            const text = String(value);
+            const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+            return `"${safe.replace(/"/g, '""')}"`;
+        };
+        const rows = [['URL', 'Title', 'SEO score', 'Words', 'Problems']]
+            .concat(cards.map((card) => [card.dataset.url, card.dataset.title, card.dataset.score, card.dataset.words, card.dataset.problems]));
+        const csv = rows.map((row) => row.map(cell).join(',')).join('\r\n');
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+        link.download = `${exportButton.dataset.domain}-seo-pages.csv`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    });
+
+    const tools = pageList.querySelector('[data-page-tools]');
+    tools.classList.remove('hidden');
+    tools.classList.add('flex');
+}

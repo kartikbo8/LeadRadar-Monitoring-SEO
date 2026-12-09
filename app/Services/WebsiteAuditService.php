@@ -9,15 +9,19 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class WebsiteAuditService
 {
-    private const MAX_PAGES = 10;
+    public const MAX_PAGES = 10;
 
     /** Health checks crawl deeper so every page can be checked for responsiveness. */
     public const MAX_HEALTH_CHECK_PAGES = 25;
 
-    private const MAX_PAGE_BYTES = 1_000_000;
+    private const MAX_PAGE_BYTES = 3_000_000;
+
+    /** Same-site redirects followed per page, so redirect chains always end. */
+    private const MAX_PAGE_REDIRECTS = 3;
 
     private const CRAWL_TIME_LIMIT_SECONDS = 25;
 
@@ -59,7 +63,7 @@ class WebsiteAuditService
      *     missing_descriptions: int,
      *     keywords: list<array{term: string, occurrences: int, pages: int, page_details: list<array{index: int, url: string, title: string, occurrences: int}>}>,
      *     term_occurrences: array<string, int>,
-     *     pages: list<array{url: string, title: string, description: string, headings: list<string>, word_count: int, keywords: list<array{term: string, occurrences: int}>}>,
+     *     pages: list<array{url: string, title: string, has_title: bool, description: string, canonical: string|null, robots: string, x_robots_tag: string, headings: list<string>, heading_details: list<array{level: string, text: string, id: string}>, h1_count: int, word_count: int, keywords: list<array{term: string, occurrences: int}>, mobile_viewport_configured: bool, missing_image_alt_count: int, broken_fragment_count: int}>,
      *     health_checks: array{
      *         enabled: bool,
      *         issues: list<array{code: string, severity: string, page: string, message: string}>,
@@ -78,6 +82,7 @@ class WebsiteAuditService
         $resolvedAddress = $this->hostResolver->resolve($host);
         $queuedUrls = [$startUrl => true];
         $queue = [$startUrl];
+        $redirectDepth = [];
         $pages = [];
         $pageKeywordCountsByPage = [];
         $pagesSkipped = 0;
@@ -90,6 +95,7 @@ class WebsiteAuditService
         $linkSources = [];
         $scriptHosts = [];
         $iframeHosts = [];
+        $crawlFiles = null;
         $maxPages = $includeHealthChecks ? self::MAX_HEALTH_CHECK_PAGES : self::MAX_PAGES;
         $deadline = microtime(true) + ($includeHealthChecks ? self::HEALTH_CHECK_CRAWL_TIME_LIMIT_SECONDS : self::CRAWL_TIME_LIMIT_SECONDS);
 
@@ -101,6 +107,20 @@ class WebsiteAuditService
             } catch (WebsiteAuditException $exception) {
                 if ($url === $startUrl) {
                     throw $exception;
+                }
+
+                $redirectTarget = $exception->redirectLocation === null
+                    ? null
+                    : $this->resolveLink($exception->redirectLocation, $url, $host, $scheme, $port);
+
+                if ($redirectTarget !== null && ($redirectDepth[$url] ?? 0) < self::MAX_PAGE_REDIRECTS) {
+                    if (! isset($queuedUrls[$redirectTarget])) {
+                        $queuedUrls[$redirectTarget] = true;
+                        $redirectDepth[$redirectTarget] = ($redirectDepth[$url] ?? 0) + 1;
+                        array_unshift($queue, $redirectTarget);
+                    }
+
+                    continue;
                 }
 
                 Log::info('Skipping an unavailable page during the website audit.', [
@@ -115,7 +135,8 @@ class WebsiteAuditService
                         'code' => 'internal_page_unavailable',
                         'severity' => 'warning',
                         'page' => $url,
-                        'message' => 'An internal page could not be loaded during this scan.',
+                        'message' => 'An internal page could not be loaded during this scan. '
+                            .($exception->pageReason ?? $exception->getMessage()),
                     ];
                 }
 
@@ -123,6 +144,7 @@ class WebsiteAuditService
             }
 
             [$page, $links, $pageKeywordCounts, $pageSignals] = $this->analyzePage($url, $response['html']);
+            $page['x_robots_tag'] = $response['headers']['x_robots_tag'];
             $pages[] = $page;
             $crawledUrls[$url] = true;
 
@@ -176,6 +198,10 @@ class WebsiteAuditService
                 ?: strcmp($first['term'], $second['term']);
         });
 
+        if ($includeHealthChecks) {
+            $crawlFiles = $this->checkCrawlFiles($startUrl, $host, $port, $resolvedAddress);
+        }
+
         $topKeywords = array_slice(array_values($keywordCounts), 0, 20);
 
         foreach ($topKeywords as &$keyword) {
@@ -223,6 +249,76 @@ class WebsiteAuditService
                 )),
                 'script_hosts' => array_keys($scriptHosts),
                 'iframe_hosts' => array_keys($iframeHosts),
+                'crawl_files' => $crawlFiles,
+            ],
+        ];
+    }
+
+    /**
+     * Read robots.txt and sitemap.xml without following redirects or leaving the pinned site host.
+     *
+     * @return array{robots: array{status: int|null, disallow_rules: int, sitemap_directives: list<string>}, sitemap: array{status: int|null, urls: int}}
+     */
+    private function checkCrawlFiles(string $startUrl, string $host, int $port, string $resolvedAddress): array
+    {
+        $base = parse_url($startUrl, PHP_URL_SCHEME).'://'.$host;
+        $address = str_contains($resolvedAddress, ':') ? '['.$resolvedAddress.']' : $resolvedAddress;
+        $read = function (string $path) use ($base, $host, $port, $address): array {
+            $tooLarge = false;
+
+            try {
+                $response = Http::accept('*/*')
+                    ->connectTimeout(3)
+                    ->timeout(5)
+                    ->withOptions([
+                        'allow_redirects' => false,
+                        'curl' => [CURLOPT_RESOLVE => ["{$host}:{$port}:{$address}"]],
+                        'max_redirects' => 0,
+                        'progress' => static function (
+                            int $downloadTotal,
+                            int $downloadedBytes,
+                            int $uploadTotal,
+                            int $uploadedBytes,
+                        ) use (&$tooLarge): bool {
+                            if ($downloadedBytes > 1_000_000) {
+                                $tooLarge = true;
+
+                                return true;
+                            }
+
+                            return false;
+                        },
+                    ])
+                    ->get($base.$path);
+
+                if ($tooLarge || strlen($response->body()) > 1_000_000) {
+                    return ['status' => $response->status(), 'body' => ''];
+                }
+
+                return ['status' => $response->status(), 'body' => $response->body()];
+            } catch (ConnectionException|RequestException) {
+                return ['status' => null, 'body' => ''];
+            }
+        };
+
+        $robots = $read('/robots.txt');
+        preg_match_all('/^\s*Disallow\s*:/im', $robots['body'], $disallowMatches);
+        preg_match_all('/^\s*Disallow\s*:\s*(\S+)/im', $robots['body'], $disallowPathMatches);
+        preg_match_all('/^\s*Sitemap\s*:\s*(https?:\/\/\S+)/im', $robots['body'], $sitemapMatches);
+
+        $sitemap = $read('/sitemap.xml');
+        preg_match_all('/<loc\b[^>]*>\s*([^<\s]+)/i', $sitemap['body'], $locMatches);
+
+        return [
+            'robots' => [
+                'status' => $robots['status'],
+                'disallow_rules' => count($disallowMatches[0]),
+                'disallow_paths' => array_slice(array_values(array_unique($disallowPathMatches[1] ?? [])), 0, 100),
+                'sitemap_directives' => array_slice(array_values(array_unique($sitemapMatches[1] ?? [])), 0, 10),
+            ],
+            'sitemap' => [
+                'status' => $sitemap['status'],
+                'urls' => count($locMatches[1]),
             ],
         ];
     }
@@ -274,7 +370,8 @@ class WebsiteAuditService
      *         strict_transport_security: string,
      *         content_security_policy: string,
      *         content_type_options: string,
-     *         frame_options: string
+     *         frame_options: string,
+     *         x_robots_tag: string
      *     }
      * }
      */
@@ -313,6 +410,14 @@ class WebsiteAuditService
             $response = Http::accept('text/html')
                 ->connectTimeout(3)
                 ->timeout(8)
+                ->retry(
+                    2,
+                    500,
+                    static function (?Throwable $exception) use (&$pageSizeExceeded): bool {
+                        return $exception instanceof ConnectionException && ! $pageSizeExceeded;
+                    },
+                    throw: false,
+                )
                 ->withOptions([
                     'allow_redirects' => false,
                     'curl' => [
@@ -336,34 +441,58 @@ class WebsiteAuditService
                 ->get($url);
         } catch (ConnectionException|RequestException $exception) {
             if ($pageSizeExceeded) {
-                throw new WebsiteAuditException('A page is too large to scan safely.', previous: $exception);
+                throw new WebsiteAuditException(
+                    'A page is too large to scan safely.',
+                    pageReason: 'The page is larger than the '.$this->formatMegabytes(self::MAX_PAGE_BYTES).' scan limit.',
+                    previous: $exception,
+                );
             }
 
-            throw new WebsiteAuditException('Could not connect to this website. Check the URL and try again.', previous: $exception);
+            throw new WebsiteAuditException(
+                'Could not connect to this website. Check the URL and try again.',
+                pageReason: 'The server did not respond in time, even after a retry.',
+                previous: $exception,
+            );
         }
 
         if ($response->redirect()) {
-            throw new WebsiteAuditException('This website redirects. Enter its final HTTPS address and try again.');
+            $location = trim((string) $response->header('Location'));
+
+            throw new WebsiteAuditException(
+                'This website redirects. Enter its final HTTPS address and try again.',
+                pageReason: $location === ''
+                    ? 'The page redirects (HTTP '.$response->status().') without a destination.'
+                    : 'The page redirects (HTTP '.$response->status().') to '.$location.', which is outside this site or part of a redirect chain.',
+                redirectLocation: $location === '' ? null : $location,
+            );
         }
 
         if (! $response->successful()) {
-            throw new WebsiteAuditException('This website could not be scanned. Check that the address is publicly accessible.');
+            throw new WebsiteAuditException(
+                'This website could not be scanned. Check that the address is publicly accessible.',
+                pageReason: 'The server responded with HTTP '.$response->status().'.',
+            );
         }
 
-        if (! str_contains(strtolower($response->header('Content-Type', '')), 'text/html')) {
-            throw new WebsiteAuditException('The address did not return an HTML webpage to analyze.');
+        $contentType = (string) $response->header('Content-Type', '');
+
+        if (! str_contains(strtolower($contentType), 'text/html')) {
+            throw new WebsiteAuditException(
+                'The address did not return an HTML webpage to analyze.',
+                pageReason: 'The address returned '.($contentType === '' ? 'no content type' : $contentType).' instead of an HTML page.',
+            );
         }
 
         $contentLength = $response->header('Content-Length');
 
         if (is_string($contentLength) && ctype_digit($contentLength) && (int) $contentLength > self::MAX_PAGE_BYTES) {
-            throw new WebsiteAuditException('A page is too large to scan safely.');
+            throw $this->pageTooLargeException((int) $contentLength);
         }
 
         $html = $response->body();
 
         if (strlen($html) > self::MAX_PAGE_BYTES) {
-            throw new WebsiteAuditException('A page is too large to scan safely.');
+            throw $this->pageTooLargeException(strlen($html));
         }
 
         return [
@@ -373,13 +502,27 @@ class WebsiteAuditService
                 'content_security_policy' => (string) $response->header('Content-Security-Policy', ''),
                 'content_type_options' => (string) $response->header('X-Content-Type-Options', ''),
                 'frame_options' => (string) $response->header('X-Frame-Options', ''),
+                'x_robots_tag' => (string) $response->header('X-Robots-Tag', ''),
             ],
         ];
     }
 
+    private function pageTooLargeException(int $bytes): WebsiteAuditException
+    {
+        return new WebsiteAuditException(
+            'A page is too large to scan safely.',
+            pageReason: 'The page is '.$this->formatMegabytes($bytes).', above the '.$this->formatMegabytes(self::MAX_PAGE_BYTES).' scan limit.',
+        );
+    }
+
+    private function formatMegabytes(int $bytes): string
+    {
+        return round($bytes / 1_000_000, 2).' MB';
+    }
+
     /**
      * @return array{
-     *     0: array{url: string, title: string, description: string, headings: list<string>, word_count: int, keywords: list<array{term: string, occurrences: int}>},
+     *     0: array{url: string, title: string, description: string, canonical: string|null, robots: string, headings: list<string>, heading_details: list<array{level: string, text: string, id: string}>, word_count: int, keywords: list<array{term: string, occurrences: int}>},
      *     1: list<string>,
      *     2: array<string, int>,
      *     3: array{
@@ -412,6 +555,8 @@ class WebsiteAuditService
         $xpath = new DOMXPath($document);
         $title = trim($xpath->query('//title')->item(0)?->textContent ?? '');
         $description = '';
+        $canonical = null;
+        $robots = '';
         $mobileViewportConfigured = false;
         $metaDescriptions = $xpath->query('//meta[@name]');
 
@@ -430,13 +575,42 @@ class WebsiteAuditService
             }
         }
 
+        foreach ($xpath->query('//link[@rel and @href]') as $link) {
+            $relations = preg_split('/\s+/u', strtolower(trim($link->getAttribute('rel')))) ?: [];
+            if (in_array('canonical', $relations, true)) {
+                $canonical = $this->absoluteHttpUrl($link->getAttribute('href'), $url);
+                break;
+            }
+        }
+
+        foreach ($xpath->query('//meta[@name and @content]') as $meta) {
+            if (in_array(strtolower(trim($meta->getAttribute('name'))), ['robots', 'googlebot'], true)) {
+                $robots = trim($meta->getAttribute('content'));
+                break;
+            }
+        }
+
+        $h1Count = 0;
+
+        foreach ($xpath->query('//h1') as $heading) {
+            if (trim($heading->textContent) !== '') {
+                $h1Count++;
+            }
+        }
+
         $headings = [];
+        $headingDetails = [];
 
         foreach ($xpath->query('//h1 | //h2 | //h3') as $heading) {
             $text = trim(preg_replace('/\s+/u', ' ', $heading->textContent) ?? '');
 
             if ($text !== '' && ! in_array($text, $headings, true)) {
                 $headings[] = $text;
+                $headingDetails[] = [
+                    'level' => strtoupper($heading->tagName),
+                    'text' => $text,
+                    'id' => $heading->getAttribute('id'),
+                ];
             }
 
             if (count($headings) === 10) {
@@ -448,6 +622,12 @@ class WebsiteAuditService
 
         foreach ($xpath->query('//script | //style | //noscript | //svg') as $ignoredNode) {
             $ignoredNode->parentNode?->removeChild($ignoredNode);
+        }
+
+        // Minified HTML has no whitespace between blocks; without a separator "<h2>Chairs</h2><p>Office"
+        // would read as the single word "ChairsOffice".
+        foreach ($xpath->query('//p | //div | //li | //td | //th | //br | //h1 | //h2 | //h3 | //h4 | //h5 | //h6 | //section | //article | //header | //footer | //nav | //aside | //main | //blockquote | //dt | //dd | //figcaption | //option | //button | //a | //label') as $block) {
+            $block->appendChild($document->createTextNode(' '));
         }
 
         $bodyText = $xpath->query('//body')->item(0)?->textContent ?? $document->textContent;
@@ -499,10 +679,18 @@ class WebsiteAuditService
         return [[
             'url' => $url,
             'title' => $title !== '' ? $title : 'Untitled page',
+            'has_title' => $title !== '',
             'description' => $description,
+            'canonical' => $canonical,
+            'robots' => $robots,
             'headings' => $headings,
+            'heading_details' => $headingDetails,
+            'h1_count' => $h1Count,
             'word_count' => $wordCount,
             'keywords' => $this->topPageKeywords($pageKeywordCounts),
+            'mobile_viewport_configured' => $mobileViewportConfigured,
+            'missing_image_alt_count' => $missingImageAltCount,
+            'broken_fragment_count' => $brokenFragmentCount,
         ], $links, $pageKeywordCounts, [
             'mobile_viewport_configured' => $mobileViewportConfigured,
             'missing_image_alt_count' => $missingImageAltCount,
@@ -610,7 +798,8 @@ class WebsiteAuditService
      *     strict_transport_security: string,
      *     content_security_policy: string,
      *     content_type_options: string,
-     *     frame_options: string
+     *     frame_options: string,
+     *     x_robots_tag: string
      * }  $headers
      * @param  array{
      *     mobile_viewport_configured: bool,
@@ -638,6 +827,15 @@ class WebsiteAuditService
                 'severity' => 'warning',
                 'page' => $url,
                 'message' => 'Strict-Transport-Security is missing or does not set a positive max-age.',
+            ];
+        }
+
+        if (preg_match('/(?:^|[,\s])noindex(?:$|[,\s])/i', $headers['x_robots_tag']) === 1) {
+            $issues[] = [
+                'code' => 'page_noindex_header',
+                'severity' => 'warning',
+                'page' => $url,
+                'message' => 'The X-Robots-Tag response header tells search engines not to index this page.',
             ];
         }
 

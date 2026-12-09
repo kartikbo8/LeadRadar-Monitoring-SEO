@@ -1,11 +1,13 @@
 <?php
 
+use App\Exceptions\WebsiteAuditException;
 use App\Jobs\RunMonitoredSiteHealthCheck;
 use App\Models\HealthCheckRun;
 use App\Models\MonitoredSite;
 use App\Models\User;
 use App\Services\DomainOwnershipVerifier;
 use App\Services\PublicHostResolver;
+use App\Services\WebsiteAuditService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -164,6 +166,26 @@ it('queues an immediate check for an owned verified domain', function () {
         fn (RunMonitoredSiteHealthCheck $job): bool => $job->monitoredSiteId === $site->id
             && $job->healthCheckRunId === $run->id,
     );
+});
+
+it('offers a run again button on the latest failed check only', function () {
+    $user = User::factory()->create();
+    $site = $user->monitoredSites()->create([
+        'website_url' => 'https://example.test/',
+        'host' => 'example.test',
+        'verification_token' => 'verification-token',
+        'verified_at' => now(),
+        'is_active' => true,
+    ]);
+    $site->runs()->create(['status' => 'failed', 'error' => 'Older failure.', 'created_at' => now()->subDay()]);
+    $site->runs()->create(['status' => 'failed', 'error' => 'The browser check took too long.']);
+
+    $response = $this->actingAs($user)->get(route('health-monitor.index'))
+        ->assertOk()
+        ->assertSeeText('The browser check took too long.')
+        ->assertSeeText('Run again');
+
+    expect(substr_count($response->getContent(), 'Run again'))->toBe(1);
 });
 
 it('shows saved findings without rendering page errors as HTML', function () {
@@ -425,7 +447,7 @@ it('verifies a site using a homepage meta tag', function () {
         'verification_token' => 'verification-token',
     ]);
 
-    $this->mock(\App\Services\WebsiteAuditService::class)
+    $this->mock(WebsiteAuditService::class)
         ->shouldReceive('fetchPublicPageHtml')->once()->with('https://www.example.test/')
         ->andReturn('<html><head><meta name="LeadRadar-Verification" content=" verification-token "></head><body></body></html>');
     $this->mock(DomainOwnershipVerifier::class)->shouldNotReceive('verify');
@@ -446,7 +468,7 @@ it('does not verify when the homepage meta tag is missing or wrong', function (s
         'verification_token' => 'verification-token',
     ]);
 
-    $this->mock(\App\Services\WebsiteAuditService::class)
+    $this->mock(WebsiteAuditService::class)
         ->shouldReceive('fetchPublicPageHtml')->once()->andReturn($html);
 
     $this->actingAs($user)
@@ -468,9 +490,9 @@ it('shows a friendly error when the homepage cannot be fetched for meta verifica
         'verification_token' => 'verification-token',
     ]);
 
-    $this->mock(\App\Services\WebsiteAuditService::class)
+    $this->mock(WebsiteAuditService::class)
         ->shouldReceive('fetchPublicPageHtml')->once()
-        ->andThrow(new \App\Exceptions\WebsiteAuditException('This website redirects. Enter its final HTTPS address and try again.'));
+        ->andThrow(new WebsiteAuditException('This website redirects. Enter its final HTTPS address and try again.'));
 
     $this->actingAs($user)
         ->post(route('health-monitor.sites.verify', $site->id), ['method' => 'meta'])

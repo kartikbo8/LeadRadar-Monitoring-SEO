@@ -4,9 +4,13 @@ use App\Exceptions\WebsiteAuditException;
 use App\Services\PlaywrightResponsiveAuditService;
 use App\Services\PublicHostResolver;
 use Illuminate\Contracts\Process\ProcessResult;
+use Illuminate\Process\Exceptions\ProcessTimedOutException;
+use Illuminate\Process\FakeProcessResult;
 use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Process;
 use RuntimeException;
+use Symfony\Component\Process\Exception\ProcessTimedOutException as SymfonyTimeoutException;
+use Symfony\Component\Process\Process as SymfonyProcess;
 
 it('runs the browser audit against a pinned public host and returns viewport findings', function () {
     $this->mock(PublicHostResolver::class)
@@ -98,4 +102,19 @@ it('reports when the Playwright process fails', function () {
     expect(fn () => app(PlaywrightResponsiveAuditService::class)
         ->scan('example.test', ['https://example.test/']))
         ->toThrow(RuntimeException::class, 'The browser-based check could not run.');
+});
+
+it('replaces the raw process timeout with a readable message', function () {
+    $this->mock(PublicHostResolver::class)->shouldReceive('resolve')->andReturn('93.184.216.34');
+
+    Process::preventStrayProcesses();
+    Process::fake([
+        '*health-audit.mjs*' => fn () => throw new ProcessTimedOutException(
+            new SymfonyTimeoutException(new SymfonyProcess(['node']), SymfonyTimeoutException::TYPE_GENERAL),
+            new FakeProcessResult,
+        ),
+    ]);
+
+    expect(fn () => app(PlaywrightResponsiveAuditService::class)->scan('example.test', ['https://example.test/']))
+        ->toThrow(RuntimeException::class, 'The browser check took longer than 4 minutes and was stopped.');
 });

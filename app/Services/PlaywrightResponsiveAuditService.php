@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\WebsiteAuditException;
+use Illuminate\Process\Exceptions\ProcessTimedOutException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
 use JsonException;
@@ -22,7 +23,7 @@ class PlaywrightResponsiveAuditService
 
     /**
      * @param  list<string>  $urls
-     * @return array{pages: list<array<string, mixed>>, blocked_external_requests: int, external_hosts: list<array{host: string, types: list<string>}>, offsite_navigations: list<array{from: string, to: string}>}
+     * @return array{pages: list<array<string, mixed>>, blocked_external_requests: int, unchecked_pages: int, external_hosts: list<array{host: string, types: list<string>}>, offsite_navigations: list<array{from: string, to: string}>}
      */
     public function scan(string $host, array $urls): array
     {
@@ -43,10 +44,19 @@ class PlaywrightResponsiveAuditService
             'urls' => $safeUrls,
         ], JSON_THROW_ON_ERROR);
 
-        $process = Process::path(base_path())
-            ->timeout(self::PROCESS_TIMEOUT_SECONDS)
-            ->input($input)
-            ->run(['node', base_path('scripts/health-audit.mjs')]);
+        try {
+            $process = Process::path(base_path())
+                ->timeout(self::PROCESS_TIMEOUT_SECONDS)
+                ->input($input)
+                ->run(['node', base_path('scripts/health-audit.mjs')]);
+        } catch (ProcessTimedOutException $exception) {
+            Log::warning('The Playwright website health check timed out.', ['host' => $host]);
+
+            throw new RuntimeException(
+                'The browser check took longer than '.(self::PROCESS_TIMEOUT_SECONDS / 60).' minutes and was stopped. The website may be slow right now. Try again later.',
+                previous: $exception,
+            );
+        }
 
         if (! $process->successful()) {
             Log::warning('The Playwright website health check process failed.', [
@@ -73,6 +83,7 @@ class PlaywrightResponsiveAuditService
         return [
             'pages' => $result['pages'],
             'blocked_external_requests' => (int) ($result['blocked_external_requests'] ?? 0),
+            'unchecked_pages' => (int) ($result['unchecked_pages'] ?? 0),
             'external_hosts' => is_array($result['external_hosts'] ?? null) ? $result['external_hosts'] : [],
             'offsite_navigations' => is_array($result['offsite_navigations'] ?? null) ? $result['offsite_navigations'] : [],
         ];
@@ -106,10 +117,16 @@ class PlaywrightResponsiveAuditService
             ],
         ], JSON_THROW_ON_ERROR);
 
-        $process = Process::path(base_path())
-            ->timeout(self::PREVIEW_TIMEOUT_SECONDS)
-            ->input($input)
-            ->run(['node', base_path('scripts/health-audit.mjs')]);
+        try {
+            $process = Process::path(base_path())
+                ->timeout(self::PREVIEW_TIMEOUT_SECONDS)
+                ->input($input)
+                ->run(['node', base_path('scripts/health-audit.mjs')]);
+        } catch (ProcessTimedOutException $exception) {
+            Log::warning('The Playwright fix preview timed out.', ['host' => $host]);
+
+            throw new RuntimeException('The page took too long to load in the test browser. Try again in a minute.', previous: $exception);
+        }
 
         if (! $process->successful()) {
             Log::warning('The Playwright fix preview process failed.', [

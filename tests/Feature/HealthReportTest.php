@@ -34,7 +34,7 @@ function browserPage(array $overrides = []): array
 
 function auditResult(array $issues = [], array $scriptHosts = []): array
 {
-    return ['health_checks' => ['issues' => $issues, 'script_hosts' => $scriptHosts]];
+    return ['pages' => [], 'health_checks' => ['issues' => $issues, 'script_hosts' => $scriptHosts]];
 }
 
 function linkResult(array $broken = []): array
@@ -85,6 +85,20 @@ it('groups repeated JavaScript errors and lists broken links with where they wer
         ->and(collect($built['report']['precautions'])->pluck('code'))->toContain('broken_link');
 });
 
+it('reports failed analytics scripts separately instead of as website errors', function () {
+    $built = app(HealthReportBuilder::class)->build('https://example.test/', auditResult(), [
+        'pages' => [browserPage(['broken_resources' => [
+            ['url' => 'https://www.clarity.ms/tag/abc123', 'type' => 'script', 'status' => 400, 'error' => null],
+            ['url' => 'https://example.test/app.js', 'type' => 'script', 'status' => 404, 'error' => null],
+        ]])],
+    ], linkResult(), tlsResult());
+
+    expect(array_column($built['report']['broken_resources'], 'url'))->toBe(['https://example.test/app.js'])
+        ->and(array_column($built['report']['tracking_resources'], 'url'))->toBe(['https://www.clarity.ms/tag/abc123'])
+        ->and($built['report']['summary']['errors'])->toBe(1)
+        ->and(collect($built['issues'])->where('code', 'browser_resource_failed')->pluck('message')->implode(' '))->not->toContain('clarity.ms');
+});
+
 it('flags hacking indicators, redirects and an expiring certificate in the security checklist', function () {
     $built = app(HealthReportBuilder::class)->build('https://example.test/', auditResult([
         ['code' => 'spam_content', 'severity' => 'error', 'page' => 'https://example.test/', 'message' => 'Spam'],
@@ -117,6 +131,7 @@ it('checks links through pinned public addresses and classifies the responses', 
         'example.test/ok' => Http::response('', 200),
         'example.test/missing' => Http::response('', 404),
         'example.test/moved' => Http::response('', 301, ['Location' => 'https://example.test/new']),
+        'example.test/new' => Http::response('', 200),
         'example.test/bot-wall' => Http::response('', 403),
     ]);
 
@@ -135,6 +150,7 @@ it('checks links through pinned public addresses and classifies the responses', 
         ->and($result['broken'][1]['reason'])->toBe('Page not found (HTTP 404).')
         ->and(array_column($result['unverified'], 'url'))->toBe(['https://example.test/bot-wall'])
         ->and($result['redirects'][0]['location'])->toBe('https://example.test/new')
+        ->and($result['redirects'][0]['final_status'])->toBe(200)
         ->and($result['ok'])->toBe(2);
 
     Http::assertSent(fn ($request): bool => $request->url() === 'https://example.test/ok' && $request->method() === 'HEAD');

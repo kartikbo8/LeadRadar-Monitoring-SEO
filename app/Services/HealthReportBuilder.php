@@ -10,11 +10,40 @@ use App\Support\HealthIssueAdvice;
  */
 class HealthReportBuilder
 {
-    public const VERSION = 2;
+    public const VERSION = 3;
 
     private const SSL_WARNING_DAYS = 30;
 
     private const SSL_CRITICAL_DAYS = 14;
+
+    /**
+     * Analytics, advertising and session-recording hosts. Their scripts often refuse automated
+     * browsers (rate limits, bot filters, corporate web filters), and a failure there does not
+     * affect what visitors see, so it is reported separately instead of as a website problem.
+     * Subdomains match too (www.clarity.ms matches clarity.ms).
+     *
+     * @var list<string>
+     */
+    private const TRACKING_HOSTS = [
+        'clarity.ms',
+        'google-analytics.com',
+        'analytics.google.com',
+        'googletagmanager.com',
+        'doubleclick.net',
+        'googlesyndication.com',
+        'googleadservices.com',
+        'connect.facebook.net',
+        'hotjar.com',
+        'hotjar.io',
+        'bat.bing.com',
+        'c.msn.com',
+        'snap.licdn.com',
+        'px.ads.linkedin.com',
+        'ads-twitter.com',
+        'analytics.tiktok.com',
+        'mixpanel.com',
+        'segment.io',
+    ];
 
     /**
      * @param  array<string, mixed>  $audit  WebsiteAuditService::audit() with health checks
@@ -92,6 +121,9 @@ class HealthReportBuilder
             $issues[] = $this->issue('browser_javascript_error', 'warning', array_values($error['pages'])[0], 'JavaScript error: '.$error['message'], implode(', ', $error['devices']));
         }
 
+        $trackingResources = array_filter($brokenResources, fn (array $resource): bool => $this->isTrackingUrl($resource['url']));
+        $brokenResources = array_diff_key($brokenResources, $trackingResources);
+
         foreach ($brokenResources as $resource) {
             $reason = $resource['status'] !== null ? 'HTTP '.$resource['status'] : $resource['error'];
             $issues[] = $this->issue('browser_resource_failed', 'warning', array_values($resource['pages'])[0], 'A '.$resource['type'].' failed to load ('.$reason.'): '.$resource['url']);
@@ -113,6 +145,130 @@ class HealthReportBuilder
 
         $issues = array_map(fn (array $issue): array => $issue + ['fix' => HealthIssueAdvice::fix($issue['code'])], $issues);
         $security = $this->securityChecks($issues, $tls, $audit, $browser);
+        $scanPages = array_values(array_map(
+            static fn (array $page): array => $page + ['audits' => []],
+            array_filter(
+                $browser['pages'],
+                static fn (array $page): bool => ($page['viewport'] ?? null) === 'desktop' && is_array($page['audits'] ?? null),
+            ),
+        ));
+        $performancePages = array_map(static fn (array $page): array => ['url' => $page['url']] + ($page['audits']['performance'] ?? []), $scanPages);
+        $accessibilityPages = array_map(static fn (array $page): array => ['url' => $page['url']] + ($page['audits']['accessibility'] ?? []), $scanPages);
+        $schemaPages = array_map(static fn (array $page): array => ['url' => $page['url']] + ($page['audits']['schema'] ?? []), $scanPages);
+        $analyticsPages = array_map(static fn (array $page): array => ['url' => $page['url']] + ($page['audits']['analytics'] ?? []), $scanPages);
+        $qualityPages = array_map(static fn (array $page): array => ['url' => $page['url']] + ($page['audits']['quality'] ?? []), $scanPages);
+        $securityPages = array_map(static fn (array $page): array => ['url' => $page['url']] + ($page['audits']['security'] ?? []), $scanPages);
+        $qualityBrokenResources = array_values(array_map(static fn (array $resource): array => [
+            'url' => $resource['url'],
+            'type' => $resource['type'],
+            'status' => $resource['status'],
+            'error' => $resource['error'],
+            'pages' => array_values($resource['pages']),
+        ], $brokenResources));
+        $blockedTrackingResources = array_values(array_map(static fn (array $resource): array => [
+            'url' => $resource['url'],
+            'type' => $resource['type'],
+            'status' => $resource['status'],
+            'error' => $resource['error'],
+            'pages' => array_values($resource['pages']),
+        ], $trackingResources));
+        $qualityPageErrors = array_values(array_map(static fn (array $error): array => [
+            'message' => $error['message'],
+            'pages' => array_values($error['pages']),
+            'devices' => array_values($error['devices']),
+        ], $errors));
+        $canonicalCounts = array_count_values(array_filter(array_column($audit['pages'], 'canonical')));
+        $titleCounts = array_count_values(array_column($audit['pages'], 'title'));
+        $urlKeys = array_map(static function (array $page): string {
+            $host = strtolower((string) parse_url($page['url'], PHP_URL_HOST));
+            $path = rtrim(parse_url($page['url'], PHP_URL_PATH) ?: '/', '/') ?: '/';
+
+            return $host.$path;
+        }, $audit['pages']);
+        $urlCounts = array_count_values($urlKeys);
+        $technicalPages = array_map(static function (array $page) use ($audit, $canonicalCounts, $titleCounts, $urlCounts): array {
+            $path = parse_url($page['url'], PHP_URL_PATH) ?: '/';
+            $host = strtolower((string) parse_url($page['url'], PHP_URL_HOST));
+            $pathKey = rtrim($path, '/') ?: '/';
+            $urlKey = $host.$pathKey;
+            $disallowed = array_filter(
+                $audit['health_checks']['crawl_files']['robots']['disallow_paths'] ?? [],
+                static function (string $rule) use ($path): bool {
+                    if ($rule === '') {
+                        return false;
+                    }
+                    $endAnchored = str_ends_with($rule, '$');
+                    $pattern = '#^'.str_replace('\\*', '.*', preg_quote($endAnchored ? substr($rule, 0, -1) : $rule, '#')).($endAnchored ? '$' : '').'#';
+
+                    return preg_match($pattern, $path) === 1;
+                },
+            );
+
+            return [
+                'url' => $page['url'],
+                'title' => $page['title'],
+                'duplicate_url' => ($urlCounts[$urlKey] ?? 0) > 1,
+                'canonical' => $page['canonical'] ?? null,
+                'canonical_duplicate' => is_string($page['canonical'] ?? null) && ($canonicalCounts[$page['canonical']] ?? 0) > 1,
+                'duplicate_title' => ($titleCounts[$page['title']] ?? 0) > 1,
+                'robots' => implode(' · ', array_filter([$page['robots'] ?? '', $page['x_robots_tag'] ?? ''])),
+                'noindex' => str_contains(strtolower((string) ($page['robots'] ?? '').' '.($page['x_robots_tag'] ?? '')), 'noindex'),
+                'h1_count' => $page['h1_count'] ?? 0,
+                'robots_disallowed' => $disallowed !== [],
+            ];
+        }, $audit['pages']);
+        $median = static function (array $values): int|float|null {
+            $values = array_values(array_filter($values, static fn (mixed $value): bool => is_int($value) || is_float($value)));
+            sort($values);
+
+            if ($values === []) {
+                return null;
+            }
+
+            $middle = intdiv(count($values), 2);
+
+            $value = count($values) % 2 === 1 ? $values[$middle] : ($values[$middle - 1] + $values[$middle]) / 2;
+
+            return is_float($value) ? round($value, 3) : (int) $value;
+        };
+        $allGa4Ids = array_values(array_unique(array_merge(...array_map(static fn (array $page): array => $page['ga4_ids'] ?? [], $analyticsPages ?: [[]]))));
+        $allGtmIds = array_values(array_unique(array_merge(...array_map(static fn (array $page): array => $page['gtm_ids'] ?? [], $analyticsPages ?: [[]]))));
+        $mixedContentCount = array_sum(array_map(static fn (array $page): int => count($page['mixed_content'] ?? []), $securityPages));
+        $sensitiveMarkerCount = array_sum(array_map(static fn (array $page): int => count($page['exposed_sensitive_markers'] ?? []), $securityPages));
+        $insecureFormCount = array_sum(array_map(static fn (array $page): int => count(array_filter(
+            $page['forms'] ?? [],
+            static fn (array $form): bool => ! ($form['secure'] ?? false),
+        )), $securityPages));
+        $postFormsWithoutCsrf = array_sum(array_map(static fn (array $page): int => count(array_filter(
+            $page['forms'] ?? [],
+            static fn (array $form): bool => ($form['method'] ?? '') === 'POST'
+                && ! ($form['csrf_token_present'] ?? false)
+                && strtolower((string) parse_url($form['action'] ?? '', PHP_URL_HOST)) === strtolower((string) parse_url($page['url'], PHP_URL_HOST)),
+        )), $securityPages));
+        $security[] = [
+            'label' => 'Mixed content',
+            'status' => $mixedContentCount > 0 ? 'fail' : 'pass',
+            'detail' => $mixedContentCount > 0 ? "{$mixedContentCount} HTTP resources load inside HTTPS pages." : 'No HTTP resources were found on HTTPS pages.',
+            'fix' => $mixedContentCount > 0 ? 'Change each resource URL to HTTPS or remove it.' : null,
+        ];
+        $security[] = [
+            'label' => 'Exposed secret patterns',
+            'status' => $sensitiveMarkerCount > 0 ? 'fail' : 'pass',
+            'detail' => $sensitiveMarkerCount > 0 ? "{$sensitiveMarkerCount} private-key or cloud access-key pattern(s) were found in page source." : 'No private-key or AWS access-key patterns were found in page source.',
+            'fix' => $sensitiveMarkerCount > 0 ? 'Remove the exposed credential, rotate it immediately, and check access logs.' : null,
+        ];
+        $security[] = [
+            'label' => 'Forms use HTTPS',
+            'status' => $insecureFormCount > 0 ? 'fail' : 'pass',
+            'detail' => $insecureFormCount > 0 ? "{$insecureFormCount} form(s) submit over HTTP." : 'All scanned forms submit over HTTPS or the page uses HTTPS.',
+            'fix' => $insecureFormCount > 0 ? 'Set the form action to an HTTPS endpoint.' : null,
+        ];
+        $security[] = [
+            'label' => 'POST forms include a CSRF token',
+            'status' => $postFormsWithoutCsrf > 0 ? 'warn' : 'pass',
+            'detail' => $postFormsWithoutCsrf > 0 ? "{$postFormsWithoutCsrf} same-site POST form(s) have no obvious CSRF token field." : 'No same-site POST form without an obvious CSRF token was found.',
+            'fix' => $postFormsWithoutCsrf > 0 ? 'Protect state-changing forms with a CSRF token and validate it on the server.' : null,
+        ];
         $okRenders = count(array_filter($responsive, fn (array $row): bool => $row['status'] === 'ok'));
         $pagesTested = array_unique(array_column($responsive, 'url'));
         $pagesWithProblems = array_unique(array_column(array_filter($responsive, fn (array $row): bool => $row['status'] !== 'ok'), 'url'));
@@ -134,19 +290,42 @@ class HealthReportBuilder
                 ],
                 'responsive' => $responsive,
                 'links' => $links,
-                'errors' => array_values(array_map(fn (array $error): array => [
-                    'message' => $error['message'],
-                    'pages' => array_values($error['pages']),
-                    'devices' => array_values($error['devices']),
-                ], $errors)),
-                'broken_resources' => array_values(array_map(fn (array $resource): array => [
-                    'url' => $resource['url'],
-                    'type' => $resource['type'],
-                    'status' => $resource['status'],
-                    'error' => $resource['error'],
-                    'pages' => array_values($resource['pages']),
-                ], $brokenResources)),
+                'errors' => $qualityPageErrors,
+                'broken_resources' => $qualityBrokenResources,
+                'tracking_resources' => $blockedTrackingResources,
                 'security' => $security,
+                'scans' => [
+                    'technical-seo' => [
+                        'pages' => $technicalPages,
+                        'crawl_files' => $audit['health_checks']['crawl_files'] ?? null,
+                        'links' => $links,
+                    ],
+                    'performance' => [
+                        'pages' => $performancePages,
+                        'median_ttfb_ms' => $median(array_column($performancePages, 'ttfb_ms')),
+                        'median_fcp_ms' => $median(array_column($performancePages, 'fcp_ms')),
+                        'median_lcp_ms' => $median(array_column($performancePages, 'lcp_ms')),
+                        'median_inp_ms' => $median(array_column($performancePages, 'inp_ms')),
+                        'median_cls' => $median(array_column($performancePages, 'cls')),
+                        'interaction_sample_count' => count(array_filter(array_column($performancePages, 'inp_ms'), static fn (mixed $value): bool => is_int($value))),
+                    ],
+                    'accessibility' => ['pages' => $accessibilityPages],
+                    'schema' => ['pages' => $schemaPages],
+                    'security' => ['pages' => $securityPages, 'checks' => $security],
+                    'analytics' => [
+                        'pages' => $analyticsPages,
+                        'ga4_ids' => $allGa4Ids,
+                        'gtm_ids' => $allGtmIds,
+                        'duplicate_ga4_tags' => array_sum(array_map(static fn (array $page): int => $page['duplicate_ga4_tags'] ?? 0, $analyticsPages)),
+                        'duplicate_gtm_tags' => array_sum(array_map(static fn (array $page): int => $page['duplicate_gtm_tags'] ?? 0, $analyticsPages)),
+                    ],
+                    'quality' => [
+                        'pages' => $qualityPages,
+                        'broken_resources' => $qualityBrokenResources,
+                        'javascript_errors' => $qualityPageErrors,
+                        'broken_links' => $links['broken'],
+                    ],
+                ],
                 'precautions' => $this->precautions($issues),
             ],
         ];
@@ -255,6 +434,19 @@ class HealthReportBuilder
         usort($grouped, fn (array $a, array $b): int => [$a['severity'] === 'error' ? 0 : 1, -$a['count']] <=> [$b['severity'] === 'error' ? 0 : 1, -$b['count']]);
 
         return $grouped;
+    }
+
+    private function isTrackingUrl(string $url): bool
+    {
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+
+        foreach (self::TRACKING_HOSTS as $trackingHost) {
+            if ($host === $trackingHost || str_ends_with($host, '.'.$trackingHost)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

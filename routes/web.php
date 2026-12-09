@@ -5,12 +5,17 @@ use App\Http\Controllers\CompanyController;
 use App\Http\Controllers\CompetitorController;
 use App\Http\Controllers\HealthMonitorController;
 use App\Http\Controllers\PasswordResetController;
+use App\Http\Controllers\ScanToolController;
 use App\Http\Controllers\SearchConsoleController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
     return redirect()->route('search-console.index');
 });
+
+Route::get('/scans/{scan}', [ScanToolController::class, 'show'])
+    ->whereIn('scan', ['performance', 'technical-seo', 'mobile', 'accessibility', 'security', 'schema', 'quality', 'analytics'])
+    ->name('scan-tools.show');
 
 Route::get('/companies', [CompanyController::class, 'index'])
     ->middleware('throttle:10,1')

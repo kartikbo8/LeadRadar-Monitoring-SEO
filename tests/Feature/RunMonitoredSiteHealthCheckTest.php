@@ -60,6 +60,7 @@ it('stores passive and browser results for a verified site', function () {
                     'screenshot' => base64_encode("\xFF\xD8\xFFjpeg-bytes"),
                 ]],
                 'blocked_external_requests' => 1,
+                'unchecked_pages' => 4,
             ], JSON_THROW_ON_ERROR),
         ),
     ]);
@@ -79,6 +80,7 @@ it('stores passive and browser results for a verified site', function () {
 
     expect($completedRun->status)->toBe('completed')
         ->and($completedRun->results['browser']['pages'][0]['horizontal_overflow'])->toBeTrue()
+        ->and($completedRun->results['browser']['unchecked_pages'])->toBe(4)
         ->and(collect($issues)->contains(fn (array $issue): bool => $issue['code'] === 'horizontal_overflow'))->toBeTrue()
         ->and($site->fresh()->last_scanned_at)->not->toBeNull()
         ->and($completedRun->results['browser']['pages'][0]['screenshot'])->toBe(0)

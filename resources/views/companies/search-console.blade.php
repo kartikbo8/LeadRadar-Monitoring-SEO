@@ -17,6 +17,7 @@
                 <a href="{{ route('search-console.index') }}" aria-current="page" class="block rounded-lg bg-indigo-50 px-3 py-2.5 font-semibold text-indigo-700">My Google rankings</a>
                 <a href="{{ route('competitors.index') }}" class="block rounded-lg px-3 py-2.5 text-slate-600 transition hover:bg-slate-100">Competitor page keywords</a>
                 <a href="{{ route('companies.index') }}" class="block rounded-lg px-3 py-2.5 text-slate-600 transition hover:bg-slate-100">Website audit</a>
+                <a href="{{ route('health-monitor.index') }}" class="block rounded-lg px-3 py-2.5 text-slate-600 transition hover:bg-slate-100">Health monitor</a>
             </nav>
             <div class="border-t border-slate-100 p-4">
                 <p class="text-xs leading-5 text-slate-500">Google Search Console data is free and limited to properties your account can access.</p>
@@ -38,15 +39,12 @@
                             </form>
                         @endif
                     </div>
-                    <nav aria-label="Mobile SEO tools" class="mt-4 flex gap-2 overflow-x-auto pb-1 text-sm lg:hidden">
-                        <a href="{{ route('search-console.index') }}" aria-current="page" class="shrink-0 rounded-lg bg-indigo-50 px-3 py-2 font-semibold text-indigo-700">My Google rankings</a>
-                        <a href="{{ route('competitors.index') }}" class="shrink-0 rounded-lg px-3 py-2 text-slate-600 hover:bg-slate-100">Competitor page keywords</a>
-                        <a href="{{ route('companies.index') }}" class="shrink-0 rounded-lg px-3 py-2 text-slate-600 hover:bg-slate-100">Website audit</a>
-                    </nav>
                 </div>
             </header>
 
             <main class="mx-auto grid max-w-[1440px] gap-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+                @include('scan-tools.navigation', ['activePage' => 'search-console', 'hasWorkspaceSidebar' => true, 'navigationSpacingClass' => ''])
+
                 @if(session('status'))
                     <div role="status" class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{{ session('status') }}</div>
                 @endif
@@ -87,7 +85,14 @@
                                     <li><span class="mr-2 font-semibold text-indigo-700">1.</span>Create an OAuth client in Google Cloud and enable the Search Console API.</li>
                                     <li><span class="mr-2 font-semibold text-indigo-700">2.</span>Add the callback URL below to the OAuth client's authorized redirect URIs.</li>
                                     <li><span class="mr-2 font-semibold text-indigo-700">3.</span>Set <code class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs">GOOGLE_CLIENT_ID</code>, <code class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs">GOOGLE_CLIENT_SECRET</code>, and <code class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs">GOOGLE_REDIRECT_URI</code> in the server's <code class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs">.env</code>.</li>
+                                    <li><span class="mr-2 font-semibold text-indigo-700">4.</span>Run <code class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs">php artisan config:clear</code> and refresh this page. The connect button will then turn on.</li>
                                 </ol>
+                                <div class="mt-5 flex flex-col gap-2 sm:flex-row sm:items-center">
+                                    <button type="button" disabled aria-describedby="connect-disabled-reason" class="inline-flex cursor-not-allowed items-center justify-center gap-2 rounded-xl bg-slate-200 px-5 py-3 text-sm font-semibold text-slate-500">
+                                        Connect Search Console
+                                    </button>
+                                    <p id="connect-disabled-reason" class="text-xs leading-5 text-slate-500">Available after the three Google keys are added to <code class="font-mono">.env</code>.</p>
+                                </div>
                             </div>
                             <div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
                                 <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">OAuth callback URL</p>
