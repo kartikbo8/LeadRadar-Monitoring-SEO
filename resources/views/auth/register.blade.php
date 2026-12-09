@@ -1,5 +1,12 @@
-@vite(['resources/css/app.css', 'resources/js/app.js'])
-
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Create account · LeadRadar</title>
+    @vite(['resources/css/app.css', 'resources/js/app.js'])
+</head>
+<body class="m-0 bg-[#f1eff6] font-sans antialiased">
 <main class="flex min-h-screen items-center justify-center bg-[#f1eff6] px-4 py-10 sm:px-6">
     <section class="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-xl shadow-indigo-950/5 sm:p-8">
         <a href="{{ route('companies.index') }}" class="text-sm font-bold tracking-wide text-indigo-700">LeadRadar</a>
@@ -44,3 +51,5 @@
         </p>
     </section>
 </main>
+</body>
+</html>

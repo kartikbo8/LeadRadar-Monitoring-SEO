@@ -17,6 +17,7 @@
                 <a href="{{ route('search-console.index') }}" class="block rounded-lg px-3 py-2.5 text-slate-600 transition hover:bg-slate-100">My Google rankings</a>
                 <a href="{{ route('competitors.index') }}" aria-current="page" class="block rounded-lg bg-indigo-50 px-3 py-2.5 font-semibold text-indigo-700">Competitor page keywords</a>
                 <a href="{{ route('companies.index') }}" class="block rounded-lg px-3 py-2.5 text-slate-600 transition hover:bg-slate-100">Website audit</a>
+                <a href="{{ route('health-monitor.index') }}" class="block rounded-lg px-3 py-2.5 text-slate-600 transition hover:bg-slate-100">Health monitor</a>
             </nav>
             <div class="border-t border-slate-100 p-4">
                 <p class="text-xs leading-5 text-slate-500">Free public-page scan. Search positions are not available for competitor sites.</p>
@@ -35,15 +36,12 @@
                             My Google rankings
                         </a>
                     </div>
-                    <nav aria-label="Mobile SEO tools" class="mt-4 flex gap-2 overflow-x-auto pb-1 text-sm lg:hidden">
-                        <a href="{{ route('search-console.index') }}" class="shrink-0 rounded-lg px-3 py-2 text-slate-600 hover:bg-slate-100">My Google rankings</a>
-                        <a href="{{ route('competitors.index') }}" aria-current="page" class="shrink-0 rounded-lg bg-indigo-50 px-3 py-2 font-semibold text-indigo-700">Competitor page keywords</a>
-                        <a href="{{ route('companies.index') }}" class="shrink-0 rounded-lg px-3 py-2 text-slate-600 hover:bg-slate-100">Website audit</a>
-                    </nav>
                 </div>
             </header>
 
             <main class="mx-auto grid max-w-[1440px] gap-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+                @include('scan-tools.navigation', ['activePage' => 'competitors', 'hasWorkspaceSidebar' => true, 'navigationSpacingClass' => ''])
+
                 <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="search-heading">
                     <div class="border-b border-slate-100 bg-gradient-to-br from-indigo-50 via-white to-white px-5 py-6 sm:px-7">
                         <span class="inline-flex items-center gap-2 rounded-full border border-indigo-100 bg-white px-3 py-1 text-xs font-semibold text-indigo-700">

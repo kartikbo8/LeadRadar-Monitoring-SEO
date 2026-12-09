@@ -21,6 +21,12 @@ const MAX_INJECTED_CODE_LENGTH = 20000;
 // so slow sites return the pages already checked instead of nothing.
 const SCAN_BUDGET_MS = 170000;
 const scanDeadline = Date.now() + SCAN_BUDGET_MS;
+// Hard stop well before the PHP limit, in case a page hangs inside the browser past the budget.
+const HARD_STOP_MS = 210000;
+// After the HTML has loaded, how long to wait for the page's images, styles and scripts.
+const LOAD_WAIT_MS = 6000;
+// Pages of the main audit as they finish, so a hard stop can still report them.
+const finishedPages = [];
 // Overflows are usually site-wide (header, footer), so one picture per element is enough.
 const MAX_SCREENSHOTS_PER_VIEWPORT = 8;
 let uncheckedPages = 0;
@@ -146,6 +152,284 @@ async function resolvePublicHost(hostname) {
 
 function mapRule(hostname, ip) {
     return `MAP ${hostname} ${ip.includes(':') ? `[${ip}]` : ip}`;
+}
+
+async function inspectPage(page) {
+    return page.evaluate(() => {
+        const shortText = (value, max = 160) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+        const visible = (element) => {
+            const style = getComputedStyle(element);
+            const rect = element.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+        };
+        const accessibleName = (element) => shortText(
+            element.getAttribute('aria-label')
+            || document.getElementById(element.getAttribute('aria-labelledby') || '')?.textContent
+            || element.innerText
+            || element.value
+            || element.getAttribute('alt')
+            || element.getAttribute('title'),
+        );
+        const navigation = performance.getEntriesByType('navigation')[0];
+        const paint = Object.fromEntries(performance.getEntriesByType('paint').map((entry) => [entry.name, Math.round(entry.startTime)]));
+        const resources = performance.getEntriesByType('resource');
+        const resourceBytes = (type) => resources
+            .filter((entry) => entry.initiatorType === type)
+            .reduce((sum, entry) => sum + (entry.transferSize || 0), 0);
+        const imageElements = [...document.images];
+        const imageFormats = imageElements.map((image) => new URL(image.currentSrc || image.src, location.href).pathname.toLowerCase().split('.').pop());
+        const blockingScripts = [...document.scripts].filter((script) => script.src && !script.async && !script.defer && script.type !== 'module').length;
+        const blockingStyles = [...document.querySelectorAll('link[rel="stylesheet"]')].length;
+
+        const headings = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')]
+            .filter(visible)
+            .map((heading) => ({ level: Number(heading.tagName.slice(1)), text: shortText(heading.innerText, 100) }))
+            .filter((heading) => heading.text !== '')
+            .slice(0, 100);
+        const headingIssues = [];
+        if (headings.filter((heading) => heading.level === 1).length === 0) headingIssues.push('No visible H1 heading.');
+        if (headings.filter((heading) => heading.level === 1).length > 1) headingIssues.push('More than one visible H1 heading.');
+        for (let index = 1; index < headings.length; index++) {
+            if (headings[index].level > headings[index - 1].level + 1) {
+                headingIssues.push(`Heading level jumps from H${headings[index - 1].level} to H${headings[index].level}: ${headings[index].text}`);
+            }
+        }
+
+        const missingAlt = imageElements.filter((image) => !image.hasAttribute('alt'));
+        const unlabeledControls = [...document.querySelectorAll('input:not([type="hidden"]),select,textarea,button,[role="button"],a[href]')]
+            .filter((control) => visible(control))
+            .filter((control) => !control.labels?.length && !accessibleName(control))
+            .slice(0, 20)
+            .map((control) => `${control.tagName.toLowerCase()}${control.name ? `[name="${control.name}"]` : ''}`);
+        const ariaIssues = [];
+        const validRoles = new Set(['alert', 'alertdialog', 'application', 'article', 'banner', 'button', 'cell', 'checkbox', 'columnheader', 'combobox', 'complementary', 'contentinfo', 'dialog', 'document', 'feed', 'figure', 'form', 'grid', 'gridcell', 'group', 'heading', 'img', 'link', 'list', 'listbox', 'listitem', 'log', 'main', 'marquee', 'math', 'menu', 'menubar', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'meter', 'navigation', 'none', 'note', 'option', 'presentation', 'progressbar', 'radio', 'radiogroup', 'region', 'row', 'rowgroup', 'rowheader', 'scrollbar', 'search', 'searchbox', 'separator', 'slider', 'spinbutton', 'status', 'switch', 'tab', 'table', 'tablist', 'tabpanel', 'term', 'textbox', 'timer', 'toolbar', 'tooltip', 'tree', 'treegrid', 'treeitem']);
+        for (const element of document.querySelectorAll('[role]')) {
+            const role = element.getAttribute('role')?.trim().split(/\s+/)[0];
+            if (role && !validRoles.has(role)) ariaIssues.push(`Unknown ARIA role: ${role}.`);
+            if (ariaIssues.length >= 20) break;
+        }
+        for (const element of document.querySelectorAll('[aria-labelledby],[aria-describedby]')) {
+            for (const attribute of ['aria-labelledby', 'aria-describedby']) {
+                const value = element.getAttribute(attribute);
+                if (value && value.split(/\s+/).some((id) => !document.getElementById(id))) {
+                    ariaIssues.push(`${attribute} points to a missing element.`);
+                }
+            }
+                if (ariaIssues.length >= 20) break;
+        }
+
+        const luminance = (rgb) => {
+            const channels = rgb.match(/[\d.]+/g)?.slice(0, 3).map(Number) ?? [];
+            if (channels.length !== 3) return null;
+            const linear = channels.map((channel) => {
+                const value = channel / 255;
+                return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+        };
+        const contrastIssues = [];
+        for (const element of [...document.querySelectorAll('h1,h2,h3,p,a,button,label,li')].filter(visible).slice(0, 250)) {
+            const style = getComputedStyle(element);
+            if (Number.parseFloat(style.fontSize) < 12 || style.opacity === '0') continue;
+            let parent = element;
+            let background = 'rgb(255, 255, 255)';
+            while (parent && parent !== document.documentElement) {
+                const candidate = getComputedStyle(parent).backgroundColor;
+                if (candidate !== 'rgba(0, 0, 0, 0)' && candidate !== 'transparent') {
+                    background = candidate;
+                    break;
+                }
+                parent = parent.parentElement;
+            }
+            const foregroundLuminance = luminance(style.color);
+            const backgroundLuminance = luminance(background);
+            if (foregroundLuminance === null || backgroundLuminance === null) continue;
+            const ratio = (Math.max(foregroundLuminance, backgroundLuminance) + 0.05) / (Math.min(foregroundLuminance, backgroundLuminance) + 0.05);
+            if (ratio < 4.5) {
+                contrastIssues.push({ element: element.tagName.toLowerCase(), text: shortText(element.innerText, 80), ratio: Math.round(ratio * 100) / 100 });
+                if (contrastIssues.length >= 20) break;
+            }
+        }
+        const nonKeyboardControls = [...document.querySelectorAll('button,[role="button"],a[href],input,select,textarea')]
+            .filter(visible)
+            .filter((element) => element.tabIndex < 0)
+            .slice(0, 20)
+            .map((element) => `${element.tagName.toLowerCase()}: ${accessibleName(element) || 'unnamed control'}`);
+
+        const schemaTypes = new Set();
+        const schemaErrors = [];
+        const schemaRecords = [];
+        const readTypes = (node) => {
+            if (!node || typeof node !== 'object') return;
+            if (!Array.isArray(node) && node['@type']) schemaRecords.push(node);
+            const types = Array.isArray(node['@type']) ? node['@type'] : [node['@type']];
+            for (const type of types) if (typeof type === 'string') schemaTypes.add(type.split('/').pop().split(':').pop());
+            if (Array.isArray(node)) node.forEach(readTypes);
+            else Object.values(node).forEach(readTypes);
+        };
+        for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
+            try {
+                readTypes(JSON.parse(script.textContent || 'null'));
+            } catch {
+                schemaErrors.push('Invalid JSON-LD syntax.');
+            }
+        }
+        for (const record of schemaRecords) {
+            const types = Array.isArray(record['@type']) ? record['@type'] : [record['@type']];
+            for (const rawType of types) {
+                const type = String(rawType).split('/').pop().split(':').pop();
+                if (type === 'Organization' && !record.name) schemaErrors.push('Organization schema is missing name.');
+                if (type === 'Product' && !record.name) schemaErrors.push('Product schema is missing name.');
+                if (type === 'Product' && !record.offers && !record.review && !record.aggregateRating) schemaErrors.push('Product schema is missing offers, review, and aggregateRating.');
+                if (type === 'FAQPage' && (!Array.isArray(record.mainEntity) || record.mainEntity.length === 0)) schemaErrors.push('FAQPage schema is missing a non-empty mainEntity list.');
+                if (type === 'BreadcrumbList' && (!Array.isArray(record.itemListElement) || record.itemListElement.length === 0)) schemaErrors.push('BreadcrumbList schema is missing a non-empty itemListElement list.');
+                if (['Article', 'NewsArticle', 'BlogPosting'].includes(type) && !record.headline) schemaErrors.push('Article schema is missing headline.');
+                if (['Article', 'NewsArticle', 'BlogPosting'].includes(type) && !record.datePublished) schemaErrors.push('Article schema is missing datePublished.');
+            }
+        }
+        for (const scope of document.querySelectorAll('[itemscope][itemtype]')) {
+            const type = scope.getAttribute('itemtype')?.split('/').pop()?.split(':').pop();
+            const properties = new Set([...scope.querySelectorAll('[itemprop]')].map((element) => element.getAttribute('itemprop')));
+            if (type === 'Organization' && !properties.has('name')) schemaErrors.push('Organization Microdata is missing name.');
+            if (type === 'Product' && !properties.has('name')) schemaErrors.push('Product Microdata is missing name.');
+            if (type === 'Product' && !properties.has('offers') && !properties.has('review') && !properties.has('aggregateRating')) schemaErrors.push('Product Microdata is missing offers, review, and aggregateRating.');
+            if (type === 'FAQPage' && !properties.has('mainEntity')) schemaErrors.push('FAQPage Microdata is missing mainEntity.');
+            if (type === 'BreadcrumbList' && !properties.has('itemListElement')) schemaErrors.push('BreadcrumbList Microdata is missing itemListElement.');
+            if (['Article', 'NewsArticle', 'BlogPosting'].includes(type) && !properties.has('headline')) schemaErrors.push('Article Microdata is missing headline.');
+            if (['Article', 'NewsArticle', 'BlogPosting'].includes(type) && !properties.has('datePublished')) schemaErrors.push('Article Microdata is missing datePublished.');
+        }
+
+        const scripts = [...document.querySelectorAll('script[src]')].map((script) => script.src);
+        const inlineGa4Matches = [...document.scripts].flatMap((script) => [...script.textContent.matchAll(/gtag\s*\(\s*['"]config['"]\s*,\s*['"](G-[A-Z0-9]{6,})['"]/g)].map((match) => match[1]));
+        const inlineGtmMatches = [...document.scripts].flatMap((script) => [...script.textContent.matchAll(/GTM-[A-Z0-9]+/g)].map((match) => match[0]));
+        const ga4Matches = [...(scripts.join(' ').match(/G-[A-Z0-9]{6,}/g) || []), ...inlineGa4Matches];
+        const gtmMatches = [...(scripts.join(' ').match(/GTM-[A-Z0-9]+/g) || []), ...inlineGtmMatches];
+        const ga4Ids = [...new Set(ga4Matches)];
+        const gtmIds = [...new Set(gtmMatches)];
+        const hasGtag = scripts.some((src) => /googletagmanager\.com\/gtag\/js/.test(src)) || [...document.scripts].some((script) => /gtag\(['"]config['"]/.test(script.textContent));
+        const forms = [...document.forms].map((form) => ({
+            method: (form.method || 'get').toUpperCase(),
+            action: form.action || location.href,
+            controls: form.elements.length,
+            secure: location.protocol === 'https:' || new URL(form.action || location.href).protocol === 'https:',
+            password_fields: [...form.querySelectorAll('input[type="password"]')].length,
+            csrf_token_present: Boolean(form.querySelector('input[name*="csrf" i],input[name*="token" i]')),
+            tracking_hook: /gtag|dataLayer|analytics|track/i.test(form.getAttribute('onsubmit') || ''),
+        }));
+        const trackableLinks = [...document.querySelectorAll('a[href]')]
+            .filter((link) => /^(tel:|sms:)/i.test(link.href) || /wa\.me|api\.whatsapp\.com/i.test(link.href))
+            .map((link) => ({
+                type: /^tel:/i.test(link.href) ? 'phone' : 'WhatsApp',
+                href: link.href.slice(0, 180),
+                label: accessibleName(link),
+                tracking_marker: Boolean(link.getAttribute('onclick') || link.getAttribute('data-track') || link.getAttribute('data-event') || link.getAttribute('data-gtm')),
+            }))
+            .slice(0, 30);
+        const analyticsMarkers = [...document.scripts].filter((script) => /dataLayer\.push|gtag\(['"]event['"]|fbq\(['"]track|analytics\.track/.test(script.textContent)).length;
+        for (const element of document.querySelectorAll('[itemtype]')) {
+            const type = element.getAttribute('itemtype')?.split('/').pop();
+            if (type) schemaTypes.add(type);
+        }
+        const mixedContent = location.protocol === 'https:'
+            ? [...document.querySelectorAll('img[src],script[src],iframe[src],video[src],audio[src],source[src],embed[src],link[rel~="stylesheet"][href]')]
+                .filter((element) => /^http:\/\//i.test(element.getAttribute('src') || element.getAttribute('href') || ''))
+                .slice(0, 20)
+                .map((element) => ({ tag: element.tagName.toLowerCase(), url: (element.getAttribute('src') || element.getAttribute('href')).slice(0, 200) }))
+            : [];
+        const sensitiveMarkers = [];
+        if (/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/.test(document.documentElement.outerHTML)) sensitiveMarkers.push('Private key material pattern');
+        if (/\bAKIA[0-9A-Z]{16}\b/.test(document.documentElement.outerHTML)) sensitiveMarkers.push('AWS access key identifier pattern');
+
+        const overlapCandidates = [...document.querySelectorAll('h1,h2,h3,p,a,button,label')].filter(visible).slice(0, 80);
+        const overlaps = [];
+        for (let index = 0; index < overlapCandidates.length && overlaps.length < 15; index++) {
+            const first = overlapCandidates[index];
+            const firstRect = first.getBoundingClientRect();
+            for (let otherIndex = index + 1; otherIndex < overlapCandidates.length; otherIndex++) {
+                const second = overlapCandidates[otherIndex];
+                if (first.contains(second) || second.contains(first)) continue;
+                const secondRect = second.getBoundingClientRect();
+                const width = Math.min(firstRect.right, secondRect.right) - Math.max(firstRect.left, secondRect.left);
+                const height = Math.min(firstRect.bottom, secondRect.bottom) - Math.max(firstRect.top, secondRect.top);
+                if (width > 4 && height > 4 && width * height > Math.min(firstRect.width * firstRect.height, secondRect.width * secondRect.height) * 0.35) {
+                    overlaps.push({ first: shortText(first.innerText, 60), second: shortText(second.innerText, 60) });
+                    break;
+                }
+            }
+        }
+
+        const namedActions = [...document.querySelectorAll('button,[role="button"]')].filter(visible).map(accessibleName).filter(Boolean);
+        const duplicateCtas = Object.entries(namedActions.reduce((counts, label) => ({ ...counts, [label]: (counts[label] || 0) + 1 }), {}))
+            .filter(([, count]) => count > 1).slice(0, 20).map(([text, count]) => ({ text, count }));
+        const brokenButtons = [...document.querySelectorAll('button:disabled,[role="button"][aria-disabled="true"]')].filter(visible).length;
+        const emptyLinks = [...document.querySelectorAll('a[href]')].filter(visible).filter((link) => !accessibleName(link)).slice(0, 20).length;
+        const noActionForms = forms.filter((form) => form.controls === 0).length;
+        const brokenImages = imageElements.filter((image) => image.complete && image.naturalWidth === 0 && Boolean(image.currentSrc || image.src)).length;
+        const headerFooterSizes = [...document.querySelectorAll('header,footer')].filter(visible).slice(0, 20).map((element) => {
+            const rect = element.getBoundingClientRect();
+            return { tag: element.tagName.toLowerCase(), width: Math.round(rect.width), viewport_width: document.documentElement.clientWidth };
+        });
+
+        const lcp = window.__leadradarVitals?.lcp ?? null;
+        const cls = window.__leadradarVitals?.cls ?? 0;
+        const inp = window.__leadradarVitals?.inp ?? null;
+
+        return {
+            performance: {
+                ttfb_ms: navigation ? Math.round(navigation.responseStart) : null,
+                fcp_ms: paint['first-contentful-paint'] ?? null,
+                lcp_ms: lcp === null ? null : Math.round(lcp),
+                inp_ms: inp,
+                cls: Math.round(cls * 1000) / 1000,
+                image_count: imageElements.length,
+                images_missing_dimensions: imageElements.filter((image) => !image.hasAttribute('width') || !image.hasAttribute('height')).length,
+                images_not_lazy: imageElements.filter((image) => !image.loading || image.loading === 'eager').length,
+                images_cropped: imageElements.filter((image) => {
+                    const style = getComputedStyle(image);
+                    if (style.objectFit !== 'cover' || image.naturalWidth === 0 || image.naturalHeight === 0) return false;
+                    const box = image.getBoundingClientRect();
+                    return Math.abs((box.width / Math.max(1, box.height)) - (image.naturalWidth / image.naturalHeight)) > 0.2;
+                }).length,
+                image_formats: [...new Set(imageFormats.filter(Boolean))].slice(0, 10),
+                script_bytes: resourceBytes('script'),
+                stylesheet_bytes: resourceBytes('link'),
+                render_blocking_scripts: blockingScripts,
+                stylesheet_count: blockingStyles,
+            },
+            accessibility: {
+                missing_alt: missingAlt.length,
+                heading_issues: headingIssues.slice(0, 20),
+                unlabeled_controls: unlabeledControls,
+                low_contrast: contrastIssues,
+                aria_issues: ariaIssues,
+                controls_not_keyboard_reachable: nonKeyboardControls,
+            },
+            schema: { types: [...schemaTypes].sort(), errors: [...new Set(schemaErrors)] },
+            security: { mixed_content: mixedContent, exposed_sensitive_markers: sensitiveMarkers, forms },
+            analytics: {
+                ga4_ids: ga4Ids,
+                gtm_ids: gtmIds,
+                duplicate_ga4_tags: Math.max(0, ga4Matches.length - ga4Ids.length),
+                duplicate_gtm_tags: Math.max(0, gtmMatches.length - gtmIds.length),
+                gtag_present: hasGtag,
+                tracking_event_markers: analyticsMarkers,
+                forms: forms.length,
+                forms_with_tracking_hooks: forms.filter((form) => form.tracking_hook).length,
+                trackable_links: trackableLinks,
+            },
+            quality: {
+                visible_buttons: namedActions.length,
+                disabled_buttons: brokenButtons,
+                empty_links: emptyLinks,
+                duplicate_ctas: duplicateCtas,
+                forms_without_controls: noActionForms,
+                overlapping_content: overlaps,
+                broken_images: brokenImages,
+                forms,
+                header_footer_sizes: headerFooterSizes,
+            },
+        };
+    }).catch(() => null);
 }
 
 let blockedExternalRequests = 0;
@@ -329,11 +613,42 @@ async function runPass({ allowedHosts, passUrls, passViewports, discovered, navi
                     await page.addInitScript({ content: inject.js });
                 }
 
+                if (collect) {
+                    await page.addInitScript(() => {
+                        window.__leadradarVitals = { lcp: null, cls: 0, inp: null };
+                        if (!('PerformanceObserver' in window)) return;
+                        try {
+                            new PerformanceObserver((list) => {
+                                const entries = list.getEntries();
+                                const latest = entries.at(-1);
+                                if (latest) window.__leadradarVitals.lcp = latest.startTime;
+                            }).observe({ type: 'largest-contentful-paint', buffered: true });
+                        } catch {}
+                        try {
+                            new PerformanceObserver((list) => {
+                                for (const entry of list.getEntries()) {
+                                    if (!entry.hadRecentInput) window.__leadradarVitals.cls += entry.value;
+                                }
+                            }).observe({ type: 'layout-shift', buffered: true });
+                        } catch {}
+                        try {
+                            new PerformanceObserver((list) => {
+                                for (const entry of list.getEntries()) {
+                                    if (entry.interactionId) window.__leadradarVitals.inp = Math.max(window.__leadradarVitals.inp || 0, Math.round(entry.duration));
+                                }
+                            }).observe({ type: 'event', buffered: true, durationThreshold: 16 });
+                        } catch {}
+                    });
+                }
+
                 try {
-                    const response = await page.goto(url, { waitUntil: 'load', timeout: navigationTimeout });
+                    const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: navigationTimeout });
                     responseStatus = response?.status() ?? null;
+                    // Give images, fonts and styles a moment to arrive so layout is final, but do not wait out
+                    // assets that never finish (chat widgets, trackers): many sites never fire "load" quickly.
+                    await page.waitForLoadState('load', { timeout: LOAD_WAIT_MS }).catch(() => {});
                 } catch (error) {
-                    // A load timeout after the document arrived (slow third-party assets) is not a page failure.
+                    // A timeout after the document arrived is not a page failure.
                     if (!String(error.message).includes('Timeout') || page.url() === 'about:blank') {
                         navigationError = String(error.message).split('\n')[0].slice(0, 300);
                     }
@@ -355,6 +670,7 @@ async function runPass({ allowedHosts, passUrls, passViewports, discovered, navi
                 }
 
                 if (collect) {
+                    const audits = viewport.name === 'desktop' ? await inspectPage(page) : null;
                     const dimensions = await page.evaluate(() => {
                         const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
                         const documentWidth = Math.max(
@@ -456,7 +772,7 @@ async function runPass({ allowedHosts, passUrls, passViewports, discovered, navi
                         picturedElements.add(firstOverflow);
                     }
 
-                    pages.push({
+                    const record = {
                         url,
                         viewport: viewport.name,
                         response_status: responseStatus,
@@ -472,11 +788,18 @@ async function runPass({ allowedHosts, passUrls, passViewports, discovered, navi
                         page_errors: pageErrors,
                         failed_requests: failedRequests,
                         broken_resources: brokenResources,
+                        audits,
                         screenshot: wantsScreenshot ? await captureScreenshot(page, dimensions) : null,
-                    });
+                    };
+                    pages.push(record);
+                    if (preview === null) {
+                        finishedPages.push(record);
+                    }
                 }
 
-                await page.close();
+                // Requests still in flight (slow third-party assets) would otherwise hold up closing the tab.
+                await page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
+                await page.close().catch(() => {});
             }
             }));
 
@@ -486,10 +809,31 @@ async function runPass({ allowedHosts, passUrls, passViewports, discovered, navi
         await browser.close();
     }
 
-    // Parallel tabs finish out of order; report pages in crawl order, then mobile → tablet → desktop.
+    return inCrawlOrder(pages);
+}
+
+/** Parallel tabs finish out of order; report pages in crawl order, then mobile → tablet → desktop. */
+function inCrawlOrder(pages) {
     const deviceOrder = viewports.map((viewport) => viewport.name);
-    return pages.sort((a, b) => urls.indexOf(a.url) - urls.indexOf(b.url)
+    return [...pages].sort((a, b) => urls.indexOf(a.url) - urls.indexOf(b.url)
         || deviceOrder.indexOf(a.viewport) - deviceOrder.indexOf(b.viewport));
+}
+
+/** Write the audit result and exit once it is flushed; a large write to a pipe can otherwise be cut short. */
+function finishAudit(pages, unchecked) {
+    process.stdout.write(JSON.stringify({
+        pages: inCrawlOrder(pages),
+        blocked_external_requests: blockedExternalRequests,
+        unchecked_pages: unchecked,
+        external_hosts: [...externalHostTypes].map(([hostname, types]) => ({ host: hostname, types: [...types].sort() })),
+        offsite_navigations: [...offsiteNavigations.values()],
+    }), () => process.exit(0));
+}
+
+if (preview === null) {
+    setTimeout(() => {
+        finishAudit(finishedPages, urls.length * viewports.length - finishedPages.length);
+    }, HARD_STOP_MS).unref();
 }
 
 // Discover which third-party hosts the pages load (two rounds, so hosts requested by
@@ -528,13 +872,7 @@ if (preview !== null) {
 
 const pages = await runPass({ allowedHosts, passUrls: urls, passViewports: viewports, discovered: null, navigationTimeout: 15000, settleMs: 1000, collect: true });
 
-process.stdout.write(JSON.stringify({
-    pages,
-    blocked_external_requests: blockedExternalRequests,
-    unchecked_pages: uncheckedPages,
-    external_hosts: [...externalHostTypes].map(([hostname, types]) => ({ host: hostname, types: [...types].sort() })),
-    offsite_navigations: [...offsiteNavigations.values()],
-}));
+finishAudit(pages, uncheckedPages);
 
 async function readStdin() {
     let input = '';

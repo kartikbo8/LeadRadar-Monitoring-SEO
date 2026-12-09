@@ -1,5 +1,12 @@
-@vite(['resources/css/app.css', 'resources/js/app.js'])
-
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Website health monitor · LeadRadar</title>
+    @vite(['resources/css/app.css', 'resources/js/app.js'])
+</head>
+<body class="m-0 bg-[#f1eff6] font-sans antialiased">
 <main class="min-h-screen bg-[#f1eff6] px-4 py-8 sm:px-6 lg:px-8">
     <div class="mx-auto max-w-6xl">
         <header class="flex flex-col gap-5 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-start sm:justify-between sm:p-7">
@@ -16,6 +23,8 @@
                 </form>
             </div>
         </header>
+
+        @include('scan-tools.navigation', ['activePage' => 'health-monitor', 'navigationSpacingClass' => 'mt-5'])
 
         @if(session('status'))
             <div role="status" class="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{{ session('status') }}</div>
@@ -217,12 +226,32 @@
                                     <p class="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900">Checking pages, links and security. This usually takes 1–3 minutes; refresh the page to see the report.</p>
                                 @endif
 
-                                @if($run->status === 'failed' && $run->error)
-                                    <p class="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{{ $run->error }}</p>
+                                @php($canRerun = $loop->first && $site->verified_at !== null && in_array($run->status, ['completed', 'failed'], true))
+
+                                @if($run->status === 'failed')
+                                    <div class="mt-3 flex flex-col gap-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+                                        <p class="text-sm text-rose-800">{{ $run->error ?: 'This check did not finish.' }}</p>
+                                        @if($canRerun)
+                                            <form method="POST" action="{{ route('health-monitor.sites.scan', $site->id) }}" class="shrink-0">
+                                                @csrf
+                                                <button type="submit" class="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-rose-700 focus:outline-none focus:ring-4 focus:ring-rose-100">
+                                                    <span aria-hidden="true">↻</span> Run again
+                                                </button>
+                                            </form>
+                                        @endif
+                                    </div>
                                 @endif
 
                                 @if($hasReport)
-                                    <div class="mt-4 flex justify-end">
+                                    <div class="mt-4 flex flex-wrap justify-end gap-2">
+                                        @if($canRerun)
+                                            <form method="POST" action="{{ route('health-monitor.sites.scan', $site->id) }}">
+                                                @csrf
+                                                <button type="submit" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 focus:outline-none focus:ring-4 focus:ring-slate-100">
+                                                    <span aria-hidden="true">↻</span> Re-run check
+                                                </button>
+                                            </form>
+                                        @endif
                                         <a href="{{ route('health-monitor.sites.runs.download', ['siteId' => $site->id, 'runId' => $run->id]) }}" class="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-50 focus:outline-none focus:ring-4 focus:ring-indigo-100">
                                             <span aria-hidden="true">↓</span> Download report
                                         </a>
@@ -346,3 +375,5 @@
         </div>
     </dialog>
 </main>
+</body>
+</html>

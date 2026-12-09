@@ -2,7 +2,9 @@
 
 use App\Exceptions\WebsiteAuditException;
 use App\Services\PublicHostResolver;
+use App\Services\WebsiteAuditService;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 
 it('shows on-page keywords and metadata from same-domain pages', function () {
     $this->mock(PublicHostResolver::class)
@@ -62,7 +64,7 @@ it('does not expose website health checks through the public keyword scan', func
 
     $this->get('/companies?website=example.test&health_check=1')
         ->assertOk()
-        ->assertSeeText('Monitor an authorized website')
+        ->assertSeeText('Scanned pages')
         ->assertDontSeeText('Passive website health check')
         ->assertDontSeeText('health_check');
 
@@ -171,4 +173,121 @@ it('blocks domains that resolve to private network addresses', function () {
     $this->get('/companies?website=https%3A%2F%2Fexample.test')
         ->assertOk()
         ->assertSeeText('Only publicly accessible websites can be analyzed.');
+});
+
+/**
+ * @return array{html: string, headers: array<string, string>}
+ */
+function homepageLinkingTo(string $path): array
+{
+    return [
+        'html' => '<html><head><title>Website</title></head><body><p>Useful website content for visitors.</p><a href="'.$path.'">Linked page</a></body></html>',
+        'headers' => ['Content-Type' => 'text/html'],
+    ];
+}
+
+/**
+ * @return list<array{code: string, severity: string, page: string, message: string}>
+ */
+function unavailablePageIssues(array $audit): array
+{
+    return array_values(array_filter(
+        $audit['health_checks']['issues'],
+        static fn (array $issue): bool => $issue['code'] === 'internal_page_unavailable',
+    ));
+}
+
+it('follows same-site redirects instead of reporting the page as unavailable', function () {
+    $this->mock(PublicHostResolver::class)->shouldReceive('resolve')->andReturn('93.184.216.34');
+    $homepage = homepageLinkingTo('/careers');
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'example.test/careers' => Http::response('', 301, ['Location' => '/careers/']),
+        'example.test/careers/' => Http::response('<html><head><title>Careers</title></head><body><p>Open roles.</p></body></html>', 200, ['Content-Type' => 'text/html']),
+        'example.test/*' => Http::response($homepage['html'], 200, $homepage['headers']),
+    ]);
+
+    $audit = app(WebsiteAuditService::class)->audit('https://example.test/', includeHealthChecks: true);
+
+    expect(array_column($audit['pages'], 'url'))->toBe(['https://example.test/', 'https://example.test/careers/'])
+        ->and($audit['pages_skipped'])->toBe(0)
+        ->and(unavailablePageIssues($audit))->toBe([]);
+});
+
+it('explains why an internal page could not be loaded', function (array $fakeResponse, string $expectedReason) {
+    $this->mock(PublicHostResolver::class)->shouldReceive('resolve')->andReturn('93.184.216.34');
+    $homepage = homepageLinkingTo('/page/');
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'example.test/page/' => Http::response(...$fakeResponse),
+        'example.test/*' => Http::response($homepage['html'], 200, $homepage['headers']),
+    ]);
+
+    $audit = app(WebsiteAuditService::class)->audit('https://example.test/', includeHealthChecks: true);
+    $issues = unavailablePageIssues($audit);
+
+    expect($issues)->toHaveCount(1)
+        ->and($issues[0]['page'])->toBe('https://example.test/page/')
+        ->and($issues[0]['message'])->toContain($expectedReason);
+})->with([
+    'server error' => [['', 503], 'The server responded with HTTP 503.'],
+    'redirect to another site' => [['', 301, ['Location' => 'https://other.test/page/']], 'redirects (HTTP 301) to https://other.test/page/'],
+    'page above the size limit' => [[str_repeat('a', 3_500_000), 200, ['Content-Type' => 'text/html']], 'The page is 3.5 MB, above the 3 MB scan limit.'],
+    'not an HTML page' => [['%PDF', 200, ['Content-Type' => 'application/pdf']], 'returned application/pdf instead of an HTML page'],
+]);
+
+it('scans pages slightly larger than one megabyte', function () {
+    $this->mock(PublicHostResolver::class)->shouldReceive('resolve')->andReturn('93.184.216.34');
+    $homepage = homepageLinkingTo('/seatings/');
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'example.test/seatings/' => Http::response('<html><head><title>Seatings</title></head><body><p>Chairs</p><!-- '.str_repeat('a', 1_100_000).' --></body></html>', 200, ['Content-Type' => 'text/html']),
+        'example.test/*' => Http::response($homepage['html'], 200, $homepage['headers']),
+    ]);
+
+    $audit = app(WebsiteAuditService::class)->audit('https://example.test/', includeHealthChecks: true);
+
+    expect(array_column($audit['pages'], 'title'))->toContain('Seatings')
+        ->and(unavailablePageIssues($audit))->toBe([]);
+});
+
+it('retries an internal page once after a connection failure', function () {
+    Sleep::fake();
+    $this->mock(PublicHostResolver::class)->shouldReceive('resolve')->andReturn('93.184.216.34');
+    $homepage = homepageLinkingTo('/contact-us/');
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'example.test/contact-us/' => Http::sequence()
+            ->pushFailedConnection()
+            ->push('<html><head><title>Contact</title></head><body><p>Call us.</p></body></html>', 200, ['Content-Type' => 'text/html']),
+        'example.test/*' => Http::response($homepage['html'], 200, $homepage['headers']),
+    ]);
+
+    $audit = app(WebsiteAuditService::class)->audit('https://example.test/', includeHealthChecks: true);
+
+    expect(array_column($audit['pages'], 'title'))->toContain('Contact')
+        ->and(unavailablePageIssues($audit))->toBe([]);
+});
+
+it('reports an internal page that keeps failing to connect after the retry', function () {
+    Sleep::fake();
+    $this->mock(PublicHostResolver::class)->shouldReceive('resolve')->andReturn('93.184.216.34');
+    $homepage = homepageLinkingTo('/contact-us/');
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'example.test/contact-us/' => Http::failedConnection(),
+        'example.test/*' => Http::response($homepage['html'], 200, $homepage['headers']),
+    ]);
+
+    $audit = app(WebsiteAuditService::class)->audit('https://example.test/', includeHealthChecks: true);
+    $issues = unavailablePageIssues($audit);
+
+    expect($issues)->toHaveCount(1)
+        ->and($issues[0]['message'])->toContain('did not respond in time, even after a retry');
+    Http::assertSentCount(5);
 });

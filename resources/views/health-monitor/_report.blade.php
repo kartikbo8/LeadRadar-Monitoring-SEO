@@ -1,4 +1,4 @@
-{{-- Full health report for one completed run (results['report'] version 2). --}}
+{{-- Full health report for one completed run (results['report'] version 3). --}}
 @php
     $report = $run->results['report'];
     // "Test a fix" needs the live dashboard; the downloaded offline report leaves it out.
@@ -64,6 +64,12 @@
             <p class="mt-0.5 text-xs text-slate-600">{{ $summary['security_problems'] === 0 ? 'no warning signs found' : 'checks need attention' }}</p>
         </a>
     </div>
+
+    <nav class="flex gap-2 overflow-x-auto rounded-xl border border-slate-200 bg-slate-50 p-2" aria-label="Open a focused scan report">
+        @foreach(['performance' => 'Performance', 'technical-seo' => 'Technical SEO', 'mobile' => 'Mobile', 'accessibility' => 'Accessibility', 'security' => 'Security', 'schema' => 'Schema', 'quality' => 'Website quality', 'analytics' => 'Analytics'] as $scanKey => $scanLabel)
+            <a href="{{ route('scan-tools.show', ['scan' => $scanKey, 'site_id' => $run->monitored_site_id, 'run_id' => $run->id]) }}" class="shrink-0 rounded-lg bg-white px-3 py-2 text-xs font-semibold text-indigo-700 shadow-sm transition hover:bg-indigo-50 hover:text-indigo-900">{{ $scanLabel }} report &rarr;</a>
+        @endforeach
+    </nav>
 
     {{-- Responsive --}}
     <section id="responsive-{{ $run->id }}" class="rounded-xl border border-slate-200 p-4 sm:p-5">
@@ -206,7 +212,7 @@
 
         @if($links['redirects'] !== [])
             <details class="mt-2">
-                <summary class="cursor-pointer text-xs font-semibold text-slate-600">{{ count($links['redirects']) }} link(s) redirect elsewhere (working, but could point straight to the final page)</summary>
+                <summary class="cursor-pointer text-xs font-semibold text-slate-600">{{ count($links['redirects']) }} redirect response(s), with chains checked up to five hops</summary>
                 <ul class="mt-2 grid gap-1">
                     @foreach($links['redirects'] as $link)
                         <li class="break-all text-xs text-slate-600">{{ $link['url'] }} → {{ $link['location'] ?: '(no location)' }} <span class="text-slate-400">(HTTP {{ $link['status'] }})</span></li>
@@ -245,6 +251,21 @@
                     </li>
                 @endforeach
             </ul>
+        @endif
+
+        @if(($report['tracking_resources'] ?? []) !== [])
+            <details class="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                <summary class="cursor-pointer text-xs font-medium text-slate-600">{{ count($report['tracking_resources']) }} analytics or ad script(s) did not load during the scan (not counted as errors)</summary>
+                <p class="mt-2 text-xs text-slate-500">Tracking services such as Microsoft Clarity or Google Analytics often refuse automated browsers or are blocked by office web filters. This does not affect what visitors see. To confirm, open the page in Chrome, press F12, and check the Network tab.</p>
+                <ul class="mt-2 grid gap-1.5">
+                    @foreach($report['tracking_resources'] as $resource)
+                        <li class="text-xs text-slate-600">
+                            <span class="break-all font-mono">{{ $resource['url'] }}</span>
+                            <span class="text-slate-500">({{ $resource['status'] ? 'HTTP '.$resource['status'] : $resource['error'] }}) on {{ collect($resource['pages'])->map($pathOf)->implode(', ') }}</span>
+                        </li>
+                    @endforeach
+                </ul>
+            </details>
         @endif
     </section>
 

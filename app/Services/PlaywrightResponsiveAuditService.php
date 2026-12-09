@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\WebsiteAuditException;
+use Illuminate\Process\Exceptions\ProcessTimedOutException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
 use JsonException;
@@ -43,10 +44,19 @@ class PlaywrightResponsiveAuditService
             'urls' => $safeUrls,
         ], JSON_THROW_ON_ERROR);
 
-        $process = Process::path(base_path())
-            ->timeout(self::PROCESS_TIMEOUT_SECONDS)
-            ->input($input)
-            ->run(['node', base_path('scripts/health-audit.mjs')]);
+        try {
+            $process = Process::path(base_path())
+                ->timeout(self::PROCESS_TIMEOUT_SECONDS)
+                ->input($input)
+                ->run(['node', base_path('scripts/health-audit.mjs')]);
+        } catch (ProcessTimedOutException $exception) {
+            Log::warning('The Playwright website health check timed out.', ['host' => $host]);
+
+            throw new RuntimeException(
+                'The browser check took longer than '.(self::PROCESS_TIMEOUT_SECONDS / 60).' minutes and was stopped. The website may be slow right now. Try again later.',
+                previous: $exception,
+            );
+        }
 
         if (! $process->successful()) {
             Log::warning('The Playwright website health check process failed.', [
@@ -107,10 +117,16 @@ class PlaywrightResponsiveAuditService
             ],
         ], JSON_THROW_ON_ERROR);
 
-        $process = Process::path(base_path())
-            ->timeout(self::PREVIEW_TIMEOUT_SECONDS)
-            ->input($input)
-            ->run(['node', base_path('scripts/health-audit.mjs')]);
+        try {
+            $process = Process::path(base_path())
+                ->timeout(self::PREVIEW_TIMEOUT_SECONDS)
+                ->input($input)
+                ->run(['node', base_path('scripts/health-audit.mjs')]);
+        } catch (ProcessTimedOutException $exception) {
+            Log::warning('The Playwright fix preview timed out.', ['host' => $host]);
+
+            throw new RuntimeException('The page took too long to load in the test browser. Try again in a minute.', previous: $exception);
+        }
 
         if (! $process->successful()) {
             Log::warning('The Playwright fix preview process failed.', [

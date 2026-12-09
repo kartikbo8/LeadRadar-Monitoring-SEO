@@ -218,7 +218,7 @@ class GoogleSearchConsoleService
         }
 
         if ($response->forbidden()) {
-            throw new SearchConsoleException('Google denied access to this Search Console property. Confirm that the connected account has permission and the Search Console API is enabled.');
+            throw new SearchConsoleException($this->forbiddenMessage($response));
         }
 
         if (! $response->successful()) {
@@ -236,6 +236,35 @@ class GoogleSearchConsoleService
         }
 
         return [$token, $payload];
+    }
+
+    /**
+     * Translate Google's 403 reason codes into an actionable message.
+     */
+    private function forbiddenMessage(Response $response): string
+    {
+        $error = $response->json('error');
+        $reasons = [];
+
+        if (is_array($error)) {
+            foreach ([...(is_array($error['details'] ?? null) ? $error['details'] : []), ...(is_array($error['errors'] ?? null) ? $error['errors'] : [])] as $entry) {
+                if (is_array($entry) && is_string($entry['reason'] ?? null)) {
+                    $reasons[] = $entry['reason'];
+                }
+            }
+        }
+
+        Log::warning('Google Search Console denied a request.', ['reasons' => $reasons]);
+
+        if (array_intersect($reasons, ['SERVICE_DISABLED', 'accessNotConfigured']) !== []) {
+            return 'The Google Search Console API is not enabled in your Google Cloud project. Enable it under APIs & Services → Library, wait a minute, and reload this page.';
+        }
+
+        if (array_intersect($reasons, ['ACCESS_TOKEN_SCOPE_INSUFFICIENT', 'insufficientPermissions']) !== []) {
+            return 'Google did not grant permission to read Search Console data. Disconnect, connect again, and tick the Search Console permission box on the Google consent screen.';
+        }
+
+        return 'Google denied access to this Search Console property. Confirm that the connected account has permission and the Search Console API is enabled.';
     }
 
     /**
