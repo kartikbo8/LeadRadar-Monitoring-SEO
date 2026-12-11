@@ -100,6 +100,29 @@ class CompetitorComparisonWorkbook
     }
 
     /**
+     * The most used meaningful keywords and the keyword count per priority, shared by the page and the workbook charts.
+     *
+     * @param  list<array<string, mixed>>  $rows  Rows from rows().
+     * @return array{top_keywords: list<array<string, mixed>>, priority_counts: array<string, int>}
+     */
+    public function chartData(array $rows): array
+    {
+        $topKeywords = array_values(array_filter($rows, static fn (array $row): bool => $row['priority'] !== KeywordPriority::IGNORE));
+        usort($topKeywords, static fn (array $first, array $second): int => max($second['competitor_occurrences'], $second['own_occurrences']) <=> max($first['competitor_occurrences'], $first['own_occurrences']));
+
+        $priorityCounts = array_fill_keys(KeywordPriority::ORDER, 0);
+
+        foreach ($rows as $row) {
+            $priorityCounts[$row['priority']]++;
+        }
+
+        return [
+            'top_keywords' => array_slice($topKeywords, 0, self::TOP_KEYWORD_LIMIT),
+            'priority_counts' => $priorityCounts,
+        ];
+    }
+
+    /**
      * Write the workbook to a temporary file and return its path.
      *
      * @param  array<string, mixed>  $audit
@@ -111,16 +134,7 @@ class CompetitorComparisonWorkbook
         $rows = $this->rows($audit, $ownAudit, $comparison);
         $competitor = $audit['domain'];
         $own = $ownAudit['domain'];
-
-        $topKeywords = array_values(array_filter($rows, static fn (array $row): bool => $row['priority'] !== KeywordPriority::IGNORE));
-        usort($topKeywords, static fn (array $first, array $second): int => max($second['competitor_occurrences'], $second['own_occurrences']) <=> max($first['competitor_occurrences'], $first['own_occurrences']));
-        $topKeywords = array_slice($topKeywords, 0, self::TOP_KEYWORD_LIMIT);
-
-        $priorityCounts = array_fill_keys(KeywordPriority::ORDER, 0);
-
-        foreach ($rows as $row) {
-            $priorityCounts[$row['priority']]++;
-        }
+        ['top_keywords' => $topKeywords, 'priority_counts' => $priorityCounts] = $this->chartData($rows);
 
         [$summarySheet, $summaryRefs] = $this->summarySheet($audit, $ownAudit, $rows, $priorityCounts, $topKeywords);
 

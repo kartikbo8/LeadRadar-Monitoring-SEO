@@ -27,6 +27,7 @@ class CompetitorController extends Controller
         Request $request,
         WebsiteAuditService $websiteAuditService,
         CompetitorKeywordComparison $keywordComparison,
+        CompetitorComparisonWorkbook $comparisonWorkbook,
     ): View {
         $searchAttempted = $request->query->has('website');
         $competitor = trim((string) $request->query('website', ''));
@@ -34,6 +35,7 @@ class CompetitorController extends Controller
         $audit = null;
         $searchError = null;
         $comparison = null;
+        $comparisonCharts = null;
         $ownAudit = null;
         $ownSiteError = null;
 
@@ -59,6 +61,7 @@ class CompetitorController extends Controller
                 try {
                     $ownAudit = $this->cachedAudit($websiteAuditService, $ownWebsite);
                     $comparison = $keywordComparison->compare($audit, $ownAudit);
+                    $comparisonCharts = $comparisonWorkbook->chartData($comparisonWorkbook->rows($audit, $ownAudit, $comparison));
                 } catch (WebsiteAuditException $exception) {
                     $ownSiteError = $exception->getMessage();
                 }
@@ -71,6 +74,7 @@ class CompetitorController extends Controller
             'audit',
             'ownAudit',
             'comparison',
+            'comparisonCharts',
             'searchAttempted',
             'searchError',
             'ownSiteError',

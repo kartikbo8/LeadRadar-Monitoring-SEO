@@ -110,6 +110,7 @@ it('compares competitor terms with your website and shows page details', functio
 
     $response->assertOk()
         ->assertSeeText('competitor.test vs mine.test')
+        ->assertSeeTextInOrder(['Top keywords: how often each site uses them', 'How many keywords need attention', 'High - strengthen', 'Check - content gap', 'Good - keep', 'Ignore'])
         ->assertSeeTextInOrder(['Content gaps', 'packaging', 'Shared terms', 'industrial', 'Only on your site', 'shipping'])
         ->assertSeeTextInOrder(['Page-by-page SEO details', 'Wholesale packaging', 'Cartons for factories', 'Industrial packaging cartons']);
     Http::assertSentCount(2);
