@@ -160,6 +160,42 @@ it('downloads competitor keywords as a CSV file', function () {
     expect($response->streamedContent())->toBe("Keyword,Occurrences,Pages,\"Page URLs\"\npackaging,1,1,https://example.test/\n");
 });
 
+it('downloads the keyword comparison as an Excel workbook with a priority for each keyword', function () {
+    $resolver = $this->mock(PublicHostResolver::class);
+    $resolver->shouldReceive('resolve')->once()->with('competitor.test')->andReturn('93.184.216.34');
+    $resolver->shouldReceive('resolve')->once()->with('mine.test')->andReturn('93.184.216.35');
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'competitor.test/*' => Http::response('<html><body><h1>Industrial packaging</h1><p>Industrial industrial industrial price</p></body></html>', 200, ['Content-Type' => 'text/html']),
+        'mine.test/*' => Http::response('<html><body><h1>Industrial warehouse</h1></body></html>', 200, ['Content-Type' => 'text/html']),
+    ]);
+
+    $response = $this->get('/competitors/export?website=competitor.test&your_website=mine.test');
+
+    $response->assertOk()->assertDownload('competitor-comparison-competitor-test-vs-mine-test.xlsx');
+
+    $zip = new ZipArchive;
+    expect($zip->open($response->baseResponse->getFile()->getPathname()))->toBeTrue();
+    $keywordSheet = $zip->getFromName('xl/worksheets/sheet2.xml');
+    $summarySheet = $zip->getFromName('xl/worksheets/sheet1.xml');
+    $hasCharts = $zip->locateName('xl/charts/chart1.xml') !== false && $zip->locateName('xl/charts/chart2.xml') !== false;
+    $zip->close();
+
+    $priorityOf = function (string $term) use ($keywordSheet): string {
+        preg_match('/<t xml:space="preserve">'.$term.'<\/t>.*?<t xml:space="preserve">([^<]+)<\/t>/', $keywordSheet, $matches);
+
+        return $matches[1] ?? '';
+    };
+
+    expect($hasCharts)->toBeTrue()
+        ->and($priorityOf('industrial'))->toBe('High - strengthen')
+        ->and($priorityOf('packaging'))->toBe('Check - content gap')
+        ->and($priorityOf('warehouse'))->toBe('Good - keep')
+        ->and($priorityOf('price'))->toBe('Ignore')
+        ->and($summarySheet)->toContain('competitor.test (competitor) vs mine.test (your site)');
+});
+
 it('sends the export back to the search page when the competitor cannot be scanned', function () {
     $this->mock(PublicHostResolver::class)
         ->shouldReceive('resolve')

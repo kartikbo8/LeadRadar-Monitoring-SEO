@@ -117,7 +117,7 @@
                         <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                             <p class="text-sm font-medium text-slate-500">Pages scanned</p>
                             <p class="mt-2 text-3xl font-semibold tracking-tight text-slate-950">{{ number_format($audit['pages_scanned']) }}</p>
-                            <p class="mt-1 text-xs text-slate-500">Up to 10 public pages</p>
+                            <p class="mt-1 text-xs text-slate-500">Up to {{ \App\Services\WebsiteAuditService::MAX_PAGES }} public pages</p>
                         </article>
                         <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                             <p class="text-sm font-medium text-slate-500">On-page terms found</p>
@@ -145,9 +145,17 @@
 
                     @if($comparison)
                         <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="comparison-heading">
-                            <div class="border-b border-slate-200 px-5 py-4 sm:px-6">
-                                <h2 id="comparison-heading" class="text-lg font-semibold text-slate-950">{{ $audit['domain'] }} vs {{ $ownAudit['domain'] }}</h2>
-                                <p class="mt-1 text-sm text-slate-500">Each site's top terms checked against every term found on the other site's scanned pages</p>
+                            <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 sm:px-6">
+                                <div class="min-w-0">
+                                    <h2 id="comparison-heading" class="text-lg font-semibold text-slate-950">{{ $audit['domain'] }} vs {{ $ownAudit['domain'] }}</h2>
+                                    <p class="mt-1 text-sm text-slate-500">Each site's top terms checked against every term found on the other site's scanned pages</p>
+                                </div>
+                                <a href="{{ route('competitors.export', ['website' => $competitor, 'your_website' => $ownWebsite]) }}" class="inline-flex shrink-0 items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100">
+                                    <svg aria-hidden="true" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"></path>
+                                    </svg>
+                                    Download comparison (Excel)
+                                </a>
                             </div>
                             <div class="grid divide-y divide-slate-100 lg:grid-cols-3 lg:divide-x lg:divide-y-0">
                                 <div class="p-5 sm:p-6">
@@ -200,7 +208,7 @@
                                 </div>
                             </div>
                             <div class="border-t border-slate-100 px-5 py-3 text-xs leading-5 text-slate-500 sm:px-6">
-                                Based on up to 10 scanned pages per site. A term missing from the scanned pages may still appear elsewhere on the site.
+                                Based on up to {{ \App\Services\WebsiteAuditService::MAX_PAGES }} scanned pages per site. A term missing from the scanned pages may still appear elsewhere on the site.
                             </div>
                         </section>
                     @endif

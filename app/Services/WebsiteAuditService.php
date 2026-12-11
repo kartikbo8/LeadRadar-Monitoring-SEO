@@ -13,7 +13,7 @@ use Throwable;
 
 class WebsiteAuditService
 {
-    public const MAX_PAGES = 10;
+    public const MAX_PAGES = 30;
 
     /** Health checks crawl deeper so every page can be checked for responsiveness. */
     public const MAX_HEALTH_CHECK_PAGES = 25;
@@ -63,6 +63,7 @@ class WebsiteAuditService
      *     missing_descriptions: int,
      *     keywords: list<array{term: string, occurrences: int, pages: int, page_details: list<array{index: int, url: string, title: string, occurrences: int}>}>,
      *     term_occurrences: array<string, int>,
+     *     term_pages: array<string, int>,
      *     pages: list<array{url: string, title: string, has_title: bool, description: string, canonical: string|null, robots: string, x_robots_tag: string, headings: list<string>, heading_details: list<array{level: string, text: string, id: string}>, h1_count: int, word_count: int, keywords: list<array{term: string, occurrences: int}>, mobile_viewport_configured: bool, missing_image_alt_count: int, broken_fragment_count: int}>,
      *     health_checks: array{
      *         enabled: bool,
@@ -236,6 +237,7 @@ class WebsiteAuditService
             )),
             'keywords' => $topKeywords,
             'term_occurrences' => array_column($keywordCounts, 'occurrences', 'term'),
+            'term_pages' => array_column($keywordCounts, 'pages', 'term'),
             'pages' => $pages,
             'health_checks' => [
                 'enabled' => $includeHealthChecks,

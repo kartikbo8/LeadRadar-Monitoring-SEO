@@ -126,7 +126,7 @@ it('reports same-domain pages that cannot be scanned', function () {
         ->assertSeeText('1 internal page was unreachable and skipped.');
 });
 
-it('limits each audit to ten same-domain pages', function () {
+it('limits each audit to the maximum number of same-domain pages', function () {
     $this->mock(PublicHostResolver::class)
         ->shouldReceive('resolve')
         ->once()
@@ -135,7 +135,7 @@ it('limits each audit to ten same-domain pages', function () {
 
     $links = implode('', array_map(
         static fn (int $page): string => '<a href="/page-'.$page.'">Page '.$page.'</a>',
-        range(1, 12),
+        range(1, WebsiteAuditService::MAX_PAGES + 2),
     ));
 
     Http::preventStrayRequests();
@@ -150,7 +150,7 @@ it('limits each audit to ten same-domain pages', function () {
     $this->get('/companies?website=example.test')
         ->assertOk();
 
-    Http::assertSentCount(10);
+    Http::assertSentCount(WebsiteAuditService::MAX_PAGES);
 });
 
 it('rejects local addresses without making an outbound request', function () {
