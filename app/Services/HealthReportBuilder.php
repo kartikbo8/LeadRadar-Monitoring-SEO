@@ -16,34 +16,7 @@ class HealthReportBuilder
 
     private const SSL_CRITICAL_DAYS = 14;
 
-    /**
-     * Analytics, advertising and session-recording hosts. Their scripts often refuse automated
-     * browsers (rate limits, bot filters, corporate web filters), and a failure there does not
-     * affect what visitors see, so it is reported separately instead of as a website problem.
-     * Subdomains match too (www.clarity.ms matches clarity.ms).
-     *
-     * @var list<string>
-     */
-    private const TRACKING_HOSTS = [
-        'clarity.ms',
-        'google-analytics.com',
-        'analytics.google.com',
-        'googletagmanager.com',
-        'doubleclick.net',
-        'googlesyndication.com',
-        'googleadservices.com',
-        'connect.facebook.net',
-        'hotjar.com',
-        'hotjar.io',
-        'bat.bing.com',
-        'c.msn.com',
-        'snap.licdn.com',
-        'px.ads.linkedin.com',
-        'ads-twitter.com',
-        'analytics.tiktok.com',
-        'mixpanel.com',
-        'segment.io',
-    ];
+    public function __construct(private TrackingScripts $trackingScripts) {}
 
     /**
      * @param  array<string, mixed>  $audit  WebsiteAuditService::audit() with health checks
@@ -121,7 +94,7 @@ class HealthReportBuilder
             $issues[] = $this->issue('browser_javascript_error', 'warning', array_values($error['pages'])[0], 'JavaScript error: '.$error['message'], implode(', ', $error['devices']));
         }
 
-        $trackingResources = array_filter($brokenResources, fn (array $resource): bool => $this->isTrackingUrl($resource['url']));
+        $trackingResources = array_filter($brokenResources, fn (array $resource): bool => $this->trackingScripts->isTrackingUrl($resource['url']));
         $brokenResources = array_diff_key($brokenResources, $trackingResources);
 
         foreach ($brokenResources as $resource) {
@@ -434,19 +407,6 @@ class HealthReportBuilder
         usort($grouped, fn (array $a, array $b): int => [$a['severity'] === 'error' ? 0 : 1, -$a['count']] <=> [$b['severity'] === 'error' ? 0 : 1, -$b['count']]);
 
         return $grouped;
-    }
-
-    private function isTrackingUrl(string $url): bool
-    {
-        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
-
-        foreach (self::TRACKING_HOSTS as $trackingHost) {
-            if ($host === $trackingHost || str_ends_with($host, '.'.$trackingHost)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

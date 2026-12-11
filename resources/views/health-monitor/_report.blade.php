@@ -3,6 +3,7 @@
     $report = $run->results['report'];
     // "Test a fix" needs the live dashboard; the downloaded offline report leaves it out.
     $fixPreviewEndpoint = ($canTestFixes ?? false) ? route('health-monitor.sites.fix-preview', $run->monitored_site_id) : null;
+    $fixAdvisor = app(\App\Services\FixAdvisor::class);
     // Dashboard images load through the owner-only route; the offline download embeds them.
     $inlineScreenshots ??= false;
     $screenshotSrc = function (?int $shot) use ($run, $inlineScreenshots): ?string {
@@ -98,7 +99,7 @@
                             <code class="break-all rounded bg-white px-1.5 py-0.5 font-mono text-[11px] text-slate-800">{{ $element }}</code>
                             <span class="text-amber-900">goes off-screen on {{ $cause['pages'] }} {{ $cause['pages'] === 1 ? 'page' : 'pages' }} ({{ implode(', ', $cause['devices']) }})</span>
                             @if($fixPreviewEndpoint !== null)
-                                <button type="button" class="{{ str_replace('mt-2 ', '', $fixButtonClass) }}" data-fix-preview data-endpoint="{{ $fixPreviewEndpoint }}" data-url="{{ $cause['first']['url'] }}" data-viewport="{{ $cause['first']['device'] }}" data-issue="{{ $element }} goes off-screen on {{ $cause['pages'] }} pages. Testing on {{ $pathOf($cause['first']['url']) }}; the same fix applies to every page." data-selector="{{ $element }}">Test a fix</button>
+                                <button type="button" class="{{ str_replace('mt-2 ', '', $fixButtonClass) }}" data-fix-preview data-endpoint="{{ $fixPreviewEndpoint }}" data-url="{{ $cause['first']['url'] }}" data-viewport="{{ $cause['first']['device'] }}" data-issue="{{ $element }} goes off-screen on {{ $cause['pages'] }} pages. Testing on {{ $pathOf($cause['first']['url']) }}; the same fix applies to every page." data-selector="{{ $element }}" data-advice="{{ json_encode($fixAdvisor->advise('', $element)) }}">Test a fix</button>
                             @endif
                         </li>
                     @endforeach
@@ -149,7 +150,7 @@
                                         <p class="mt-1 text-[10px] text-slate-500">Red box: the element · dashed line: edge of the screen</p>
                                     @endif
                                     @if($fixPreviewEndpoint !== null && $row['status'] === 'overflow')
-                                        <button type="button" class="{{ $fixButtonClass }}" data-fix-preview data-endpoint="{{ $fixPreviewEndpoint }}" data-url="{{ $url }}" data-viewport="{{ $deviceKey }}" data-issue="{{ $row['detail'] }}{{ $row['elements'] !== [] ? ' Off-screen: '.implode(', ', $row['elements']) : '' }}" data-selector="{{ $row['elements'][0] ?? '' }}">Test a fix</button>
+                                        <button type="button" class="{{ $fixButtonClass }}" data-fix-preview data-endpoint="{{ $fixPreviewEndpoint }}" data-url="{{ $url }}" data-viewport="{{ $deviceKey }}" data-issue="{{ $row['detail'] }}{{ $row['elements'] !== [] ? ' Off-screen: '.implode(', ', $row['elements']) : '' }}" data-selector="{{ $row['elements'][0] ?? '' }}" data-advice="{{ json_encode($fixAdvisor->advise($row['detail'], $row['elements'][0] ?? null)) }}">Test a fix</button>
                                     @endif
                                 @endif
                             </div>
@@ -239,7 +240,7 @@
                         <p class="break-words font-mono text-xs text-amber-950">{{ $error['message'] }}</p>
                         <p class="mt-1 text-xs text-slate-600">On {{ collect($error['pages'])->map($pathOf)->implode(', ') }} · {{ implode(', ', $error['devices']) }}</p>
                         @if($fixPreviewEndpoint !== null && $error['pages'] !== [])
-                            <button type="button" class="{{ $fixButtonClass }}" data-fix-preview data-endpoint="{{ $fixPreviewEndpoint }}" data-url="{{ $error['pages'][0] }}" data-viewport="{{ $error['devices'][0] ?? 'desktop' }}" data-issue="{{ $error['message'] }}">Test a fix</button>
+                            <button type="button" class="{{ $fixButtonClass }}" data-fix-preview data-endpoint="{{ $fixPreviewEndpoint }}" data-url="{{ $error['pages'][0] }}" data-viewport="{{ $error['devices'][0] ?? 'desktop' }}" data-issue="{{ $error['message'] }}" data-advice="{{ json_encode($fixAdvisor->advise($error['message'])) }}">Test a fix</button>
                         @endif
                     </li>
                 @endforeach

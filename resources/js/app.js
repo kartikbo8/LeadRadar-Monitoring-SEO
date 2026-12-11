@@ -86,6 +86,44 @@ if (dialog) {
         }
     };
 
+    const adviceBox = document.getElementById('fix-preview-advice');
+    let suggestedCode = { css: '', js: '' };
+
+    // Plain-language explanation, fix steps and starter code from App\Services\FixAdvisor.
+    const showAdvice = (advice) => {
+        adviceBox.hidden = !advice;
+
+        if (!advice) {
+            return;
+        }
+
+        adviceBox.querySelector('[data-advice-problem]').textContent = advice.problem;
+
+        const steps = adviceBox.querySelector('[data-advice-steps]');
+        steps.replaceChildren(...advice.steps.map((step) => {
+            const item = document.createElement('li');
+            item.textContent = step;
+
+            return item;
+        }));
+
+        suggestedCode = { css: advice.css, js: advice.js };
+        const code = [advice.css, advice.js].filter(Boolean).join('\n\n');
+        adviceBox.querySelector('[data-advice-code]').hidden = code === '';
+        adviceBox.querySelector('[data-advice-snippet]').textContent = code;
+
+        const note = adviceBox.querySelector('[data-advice-note]');
+        note.hidden = !advice.code_note;
+        note.textContent = advice.code_note;
+        note.className = `rounded-lg px-3 py-2 text-xs leading-5 ${advice.third_party ? 'border border-sky-200 bg-sky-50 text-sky-900' : 'bg-white text-slate-600'}`;
+    };
+
+    adviceBox.querySelector('[data-advice-use]').addEventListener('click', () => {
+        form.elements.css.value = suggestedCode.css;
+        form.elements.js.value = suggestedCode.js;
+        (suggestedCode.css ? form.elements.css : form.elements.js).focus();
+    });
+
     document.addEventListener('click', (event) => {
         const trigger = event.target.closest('[data-fix-preview]');
 
@@ -106,6 +144,8 @@ if (dialog) {
             form.elements.js.value = '';
             result.hidden = true;
         }
+
+        showAdvice(trigger.dataset.advice ? JSON.parse(trigger.dataset.advice) : null);
 
         const selector = trigger.dataset.selector;
         form.elements.css.placeholder = selector

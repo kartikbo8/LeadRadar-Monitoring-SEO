@@ -320,6 +320,25 @@
             </div>
 
             <p id="fix-preview-issue" class="break-words rounded-lg border border-amber-200 bg-amber-50 p-3 font-mono text-xs text-amber-950"></p>
+
+            <div id="fix-preview-advice" hidden class="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <div>
+                    <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">What's wrong</p>
+                    <p data-advice-problem class="mt-1 text-sm leading-6 text-slate-800"></p>
+                </div>
+                <div>
+                    <p class="text-xs font-semibold uppercase tracking-wide text-emerald-700">How to fix it</p>
+                    <ol data-advice-steps class="mt-1 grid list-decimal gap-1 pl-5 text-sm leading-6 text-slate-700"></ol>
+                </div>
+                <div data-advice-code hidden>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <p class="text-xs font-semibold uppercase tracking-wide text-indigo-700">Suggested code</p>
+                        <button type="button" data-advice-use class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-200">Use this code</button>
+                    </div>
+                    <pre data-advice-snippet class="mt-2 max-h-56 overflow-auto rounded-lg bg-slate-900 p-3 font-mono text-xs leading-5 text-slate-100"></pre>
+                </div>
+                <p data-advice-note hidden class="rounded-lg px-3 py-2 text-xs leading-5"></p>
+            </div>
             <p class="text-xs leading-5 text-slate-600">Write the CSS or JavaScript you plan to add. It runs only in a temporary browser on the LeadRadar server, next to an untouched copy of the page, so you can compare them. <span class="font-semibold">Nothing is changed on your live website.</span></p>
 
             <div class="grid gap-3 md:grid-cols-2">
