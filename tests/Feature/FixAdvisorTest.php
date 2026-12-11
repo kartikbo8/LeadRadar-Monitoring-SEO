@@ -10,7 +10,9 @@ it('explains that an error inside a tracking script cannot be fixed with site co
     expect($advice['third_party'])->toBeTrue()
         ->and($advice['problem'])->toContain('Microsoft Clarity')
         ->and($advice['js'])->toBe('')
-        ->and($advice['css'])->toBe('');
+        ->and($advice['css'])->toBe('')
+        ->and($advice['console_check'])->toContain('const hosts = ["clarity.ms"];')
+        ->and($advice['console_check'])->toContain('Loaded more than once');
 });
 
 it('suggests a null check for a missing element in the site\'s own script', function () {

@@ -52,4 +52,14 @@ class TrackingScripts
 
         return null;
     }
+
+    /**
+     * Every host that belongs to a tracking service, e.g. both Hotjar hosts.
+     *
+     * @return list<string>
+     */
+    public function hostsFor(string $serviceName): array
+    {
+        return array_keys(array_filter(self::HOSTS, fn (string $name): bool => $name === $serviceName));
+    }
 }

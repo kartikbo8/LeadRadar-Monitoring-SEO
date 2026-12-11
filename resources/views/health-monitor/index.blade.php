@@ -330,6 +330,13 @@
                     <p class="text-xs font-semibold uppercase tracking-wide text-emerald-700">How to fix it</p>
                     <ol data-advice-steps class="mt-1 grid list-decimal gap-1 pl-5 text-sm leading-6 text-slate-700"></ol>
                 </div>
+                <div data-advice-console hidden>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <p class="text-xs font-semibold uppercase tracking-wide text-sky-700">Check it in your browser (F12 → Console)</p>
+                        <button type="button" data-advice-copy class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 focus:outline-none focus:ring-4 focus:ring-slate-200">Copy</button>
+                    </div>
+                    <pre data-advice-console-snippet class="mt-2 max-h-56 overflow-auto rounded-lg bg-slate-900 p-3 font-mono text-xs leading-5 text-slate-100"></pre>
+                </div>
                 <div data-advice-code hidden>
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <p class="text-xs font-semibold uppercase tracking-wide text-indigo-700">Suggested code</p>

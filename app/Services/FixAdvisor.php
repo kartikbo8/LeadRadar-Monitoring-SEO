@@ -11,7 +11,7 @@ class FixAdvisor
     public function __construct(private TrackingScripts $trackingScripts) {}
 
     /**
-     * @return array{problem: string, steps: list<string>, css: string, js: string, code_note: string, third_party: bool}
+     * @return array{problem: string, steps: list<string>, css: string, js: string, code_note: string, third_party: bool, console_check: string}
      */
     public function advise(string $issue, ?string $selector = null): array
     {
@@ -26,12 +26,14 @@ class FixAdvisor
             return $this->advice(
                 "This error happens inside {$trackingService}'s own script, not in your website's code. Visitors do not see it and your pages keep working; at most, some {$trackingService} data may be missing.",
                 [
-                    "Make sure the {$trackingService} code is added only once: either in the website code or in Google Tag Manager, not both.",
-                    "Replace the code with the latest snippet from your {$trackingService} account, and remove any old copies left in the theme or plugins.",
-                    'Open the page in Chrome, press F12 and check the Console. If the error does not appear for real visitors, it came from the automated scan browser and can be ignored.',
+                    "Open your website in Chrome, press F12, go to Console, paste the check below and press Enter. It shows whether the {$trackingService} code is installed twice.",
+                    'If it is installed twice (for example in the website code and in Google Tag Manager), remove one copy.',
+                    "Otherwise replace the code with the latest snippet from your {$trackingService} account, and remove any old copies left in the theme or plugins.",
+                    'If the error does not appear in your own Chrome Console, it came from the automated scan browser and can be ignored.',
                 ],
-                codeNote: "There is no JavaScript to add for this. Code on your site cannot fix a bug inside {$trackingService}'s script, so this box cannot test a fix for it.",
+                codeNote: "There is no JavaScript to add to your site for this. Code on your site cannot fix a bug inside {$trackingService}'s script, so this box cannot test a fix for it.",
                 thirdParty: true,
+                consoleCheck: $this->duplicateScriptCheck($trackingService),
             );
         }
 
@@ -129,7 +131,7 @@ class FixAdvisor
     }
 
     /**
-     * @return array{problem: string, steps: list<string>, css: string, js: string, code_note: string, third_party: bool}
+     * @return array{problem: string, steps: list<string>, css: string, js: string, code_note: string, third_party: bool, console_check: string}
      */
     private function offScreenAdvice(string $selector): array
     {
@@ -147,9 +149,9 @@ class FixAdvisor
 
     /**
      * @param  list<string>  $steps
-     * @return array{problem: string, steps: list<string>, css: string, js: string, code_note: string, third_party: bool}
+     * @return array{problem: string, steps: list<string>, css: string, js: string, code_note: string, third_party: bool, console_check: string}
      */
-    private function advice(string $problem, array $steps, string $css = '', string $js = '', string $codeNote = '', bool $thirdParty = false): array
+    private function advice(string $problem, array $steps, string $css = '', string $js = '', string $codeNote = '', bool $thirdParty = false, string $consoleCheck = ''): array
     {
         return [
             'problem' => $problem,
@@ -158,7 +160,35 @@ class FixAdvisor
             'js' => $js,
             'code_note' => $codeNote,
             'third_party' => $thirdParty,
+            'console_check' => $consoleCheck,
         ];
+    }
+
+    /**
+     * Code to paste in the browser console that lists the service's scripts on the page and
+     * flags any loaded more than once, the most common cause of errors inside tracking scripts.
+     */
+    private function duplicateScriptCheck(string $serviceName): string
+    {
+        $hosts = json_encode($this->trackingScripts->hostsFor($serviceName));
+
+        return <<<JS
+            // Lists every {$serviceName} script on this page and flags any that load twice.
+            {
+                const hosts = {$hosts};
+                const scripts = [...document.scripts]
+                    .map((script) => script.src)
+                    .filter((src) => src && hosts.some((host) => {
+                        const hostname = new URL(src).hostname;
+                        return hostname === host || hostname.endsWith('.' + host);
+                    }));
+                console.table(scripts);
+                const repeated = [...new Set(scripts.filter((src, index) => scripts.indexOf(src) !== index))];
+                console.log(repeated.length
+                    ? 'Loaded more than once, remove one copy: ' + repeated.join(', ')
+                    : 'No script is loaded twice. Check the table for two different account or tag IDs.');
+            }
+            JS;
     }
 
     /**

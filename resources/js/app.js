@@ -112,6 +112,10 @@ if (dialog) {
         adviceBox.querySelector('[data-advice-code]').hidden = code === '';
         adviceBox.querySelector('[data-advice-snippet]').textContent = code;
 
+        adviceBox.querySelector('[data-advice-console]').hidden = !advice.console_check;
+        adviceBox.querySelector('[data-advice-console-snippet]').textContent = advice.console_check ?? '';
+        adviceBox.querySelector('[data-advice-copy]').textContent = 'Copy';
+
         const note = adviceBox.querySelector('[data-advice-note]');
         note.hidden = !advice.code_note;
         note.textContent = advice.code_note;
@@ -122,6 +126,20 @@ if (dialog) {
         form.elements.css.value = suggestedCode.css;
         form.elements.js.value = suggestedCode.js;
         (suggestedCode.css ? form.elements.css : form.elements.js).focus();
+    });
+
+    adviceBox.querySelector('[data-advice-copy]').addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        const snippet = adviceBox.querySelector('[data-advice-console-snippet]');
+
+        try {
+            await navigator.clipboard.writeText(snippet.textContent);
+            button.textContent = 'Copied';
+        } catch {
+            // Clipboard can be blocked (e.g. plain http); select the code so Ctrl+C works.
+            getSelection().selectAllChildren(snippet);
+            button.textContent = 'Press Ctrl+C';
+        }
     });
 
     document.addEventListener('click', (event) => {
