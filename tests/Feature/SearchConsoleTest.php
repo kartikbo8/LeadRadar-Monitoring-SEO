@@ -12,7 +12,7 @@ function configuredGoogleSearchConsole(): void
     config([
         'services.google.client_id' => 'client-id',
         'services.google.client_secret' => 'client-secret',
-        'services.google.redirect_uri' => 'http://localhost/search-console/callback',
+        'services.google.redirect_uri' => config('app.url').'/search-console/callback',
     ]);
 }
 
@@ -50,6 +50,14 @@ it('starts read-only Google OAuth with a session-bound state value', function ()
         ->and($authorizationUrl)->toContain('state=');
 
     $response->assertSessionHas('google_search_console_oauth_state');
+});
+
+it('moves the Google connect step to the callback address so the browser keeps the same session', function () {
+    configuredGoogleSearchConsole();
+
+    $this->get('http://127.0.0.1:8123/search-console/connect?query=chairs&page=https%3A%2F%2Fexample.com%2Fchairs')
+        ->assertRedirect(config('app.url').'/search-console/connect?query=chairs&page=https%3A%2F%2Fexample.com%2Fchairs')
+        ->assertSessionMissing('google_search_console_oauth_state');
 });
 
 it('preserves the selected keyword and page while connecting Google', function () {
@@ -219,9 +227,50 @@ it('renders a daily average-position graph for the exact query and page', functi
         ->assertSeeText('Daily Google average position')
         ->assertSeeText('office chairs')
         ->assertSeeText('https://example.com/chairs')
-        ->assertSeeText('11-07')
+        ->assertSeeText('7 Nov')
         ->assertSee('polyline points=', false)
-        ->assertSeeText('Lower numbers are better');
+        ->assertSeeText('Lower is better')
+        ->assertSeeTextInOrder(['7 Nov', '8 Nov', '9 Nov']);
+});
+
+it('graphs the whole website over a longer chosen period', function () {
+    configuredGoogleSearchConsole();
+    $this->travelTo(Carbon::parse('2026-11-16 12:00:00'));
+
+    $token = validSearchConsoleToken();
+    $searchConsoleService = $this->mock(GoogleSearchConsoleService::class);
+    $searchConsoleService->shouldReceive('isConfigured')->once()->andReturn(true);
+    $searchConsoleService->shouldReceive('listSites')
+        ->once()
+        ->andReturn([
+            'token' => $token,
+            'sites' => [['site_url' => 'sc-domain:example.com', 'permission_level' => 'siteOwner']],
+        ]);
+    $searchConsoleService->shouldReceive('searchAnalytics')
+        ->once()
+        ->with($token, 'sc-domain:example.com', '2025-11-14', '2026-11-13', null, null)
+        ->andReturn([
+            'token' => $token,
+            'summary' => ['clicks' => 40, 'impressions' => 900, 'ctr' => 0.044, 'position' => 11.2],
+            'rows' => [],
+            'trend' => [
+                ['date' => '2025-11-14', 'clicks' => 1.0, 'impressions' => 20.0, 'ctr' => 0.05, 'position' => 14.0],
+                ['date' => '2026-05-14', 'clicks' => 2.0, 'impressions' => 40.0, 'ctr' => 0.05, 'position' => 11.0],
+                ['date' => '2026-11-13', 'clicks' => 4.0, 'impressions' => 60.0, 'ctr' => 0.067, 'position' => 8.5],
+            ],
+        ]);
+
+    $this->withSession(['google_search_console_token' => Crypt::encryptString(json_encode($token))])
+        ->get('/search-console?site=sc-domain%3Aexample.com&range=365')
+        ->assertOk()
+        ->assertSeeText('Google ranking over time')
+        ->assertSeeTextInOrder(['Average position', 'Clicks per day', 'Impressions per day'])
+        ->assertSeeText('Nov 2025')
+        ->assertSee('data-trend-hover=', false)
+        ->assertSee('Fri, 14 Nov 2025', false)
+        ->assertSee('aria-current="true"', false)
+        ->assertSee('range=480', false)
+        ->assertSee('polyline points=', false);
 });
 
 it('shows an honest empty state when Search Console has no daily ranking data', function () {
@@ -306,6 +355,13 @@ it('loads Search Console query and page data from the Google API', function () {
                 'impressions' => 170,
                 'ctr' => 0.0588,
                 'position' => 4.6,
+            ]]])
+            ->push(['rows' => [[
+                'keys' => ['2026-10-01'],
+                'clicks' => 3,
+                'impressions' => 40,
+                'ctr' => 0.075,
+                'position' => 9.1,
             ]]]),
     ]);
 
@@ -319,12 +375,20 @@ it('loads Search Console query and page data from the Google API', function () {
     expect($report['summary']['clicks'])->toBe(25.0)
         ->and($report['rows'][0]['query'])->toBe('packaging supplier')
         ->and($report['rows'][0]['position'])->toBe(4.6)
-        ->and($report['trend'])->toBe([]);
+        ->and($report['trend'])->toBe([[
+            'date' => '2026-10-01',
+            'clicks' => 3.0,
+            'impressions' => 40.0,
+            'ctr' => 0.075,
+            'position' => 9.1,
+        ]]);
 
     Http::assertSent(fn (Request $request): bool => $request->hasHeader('Authorization', 'Bearer access-token')
         && ($request->data()['dimensions'] ?? null) === ['query', 'page']
         && $request->data()['rowLimit'] === 250);
-    Http::assertSentCount(2);
+    Http::assertSent(fn (Request $request): bool => ($request->data()['dimensions'] ?? null) === ['date']
+        && ! isset($request->data()['dimensionFilterGroups']));
+    Http::assertSentCount(3);
 });
 
 it('requests daily positions filtered to the exact query and page', function () {

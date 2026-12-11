@@ -117,7 +117,7 @@
                         <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                             <p class="text-sm font-medium text-slate-500">Pages scanned</p>
                             <p class="mt-2 text-3xl font-semibold tracking-tight text-slate-950">{{ number_format($audit['pages_scanned']) }}</p>
-                            <p class="mt-1 text-xs text-slate-500">Up to 10 public pages</p>
+                            <p class="mt-1 text-xs text-slate-500">Up to {{ \App\Services\WebsiteAuditService::MAX_PAGES }} public pages</p>
                         </article>
                         <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                             <p class="text-sm font-medium text-slate-500">On-page terms found</p>
@@ -145,10 +145,78 @@
 
                     @if($comparison)
                         <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="comparison-heading">
-                            <div class="border-b border-slate-200 px-5 py-4 sm:px-6">
-                                <h2 id="comparison-heading" class="text-lg font-semibold text-slate-950">{{ $audit['domain'] }} vs {{ $ownAudit['domain'] }}</h2>
-                                <p class="mt-1 text-sm text-slate-500">Each site's top terms checked against every term found on the other site's scanned pages</p>
+                            <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 sm:px-6">
+                                <div class="min-w-0">
+                                    <h2 id="comparison-heading" class="text-lg font-semibold text-slate-950">{{ $audit['domain'] }} vs {{ $ownAudit['domain'] }}</h2>
+                                    <p class="mt-1 text-sm text-slate-500">Each site's top terms checked against every term found on the other site's scanned pages</p>
+                                </div>
+                                <a href="{{ route('competitors.export', ['website' => $competitor, 'your_website' => $ownWebsite]) }}" class="inline-flex shrink-0 items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100">
+                                    <svg aria-hidden="true" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"></path>
+                                    </svg>
+                                    Download comparison (Excel)
+                                </a>
                             </div>
+                            @if($comparisonCharts)
+                                @php
+                                    $topKeywordMax = max(1, collect($comparisonCharts['top_keywords'])->map(static fn (array $keyword): int => max($keyword['competitor_occurrences'], $keyword['own_occurrences']))->max() ?? 0);
+                                    $priorityMax = max(1, ...array_values($comparisonCharts['priority_counts']));
+                                    $priorityHints = [
+                                        \App\Services\KeywordPriority::HIGH => 'They use it much more. Work on these first.',
+                                        \App\Services\KeywordPriority::CHECK => 'Only they use it. Add it only if you sell that.',
+                                        \App\Services\KeywordPriority::KEEP => 'You match them, or only you use it.',
+                                        \App\Services\KeywordPriority::IGNORE => 'Menu, price or brand words.',
+                                    ];
+                                @endphp
+                                <div class="grid gap-6 border-b border-slate-200 px-5 py-5 sm:px-6 lg:grid-cols-5">
+                                    <figure class="lg:col-span-3" aria-labelledby="top-keywords-chart-title">
+                                        <div class="flex flex-wrap items-baseline justify-between gap-2">
+                                            <figcaption id="top-keywords-chart-title" class="text-sm font-semibold text-slate-950">Top keywords: how often each site uses them</figcaption>
+                                            <div class="flex items-center gap-4 text-xs text-slate-600">
+                                                <span class="inline-flex items-center gap-1.5"><span aria-hidden="true" class="h-2.5 w-2.5 rounded-sm bg-[#f47230]"></span>{{ $audit['domain'] }}</span>
+                                                <span class="inline-flex items-center gap-1.5"><span aria-hidden="true" class="h-2.5 w-2.5 rounded-sm bg-[#257de0]"></span>{{ $ownAudit['domain'] }}</span>
+                                            </div>
+                                        </div>
+                                        @if($comparisonCharts['top_keywords'] !== [])
+                                            <ul class="mt-4 grid gap-3">
+                                                @foreach($comparisonCharts['top_keywords'] as $keyword)
+                                                    <li class="grid grid-cols-[7rem_1fr] items-center gap-3">
+                                                        <span class="truncate text-sm font-medium text-slate-800" title="{{ $keyword['term'] }}">{{ $keyword['term'] }}</span>
+                                                        <div class="grid gap-1">
+                                                            @foreach([[$keyword['competitor_occurrences'], 'bg-[#f47230]', $audit['domain']], [$keyword['own_occurrences'], 'bg-[#257de0]', $ownAudit['domain']]] as [$uses, $barColor, $site])
+                                                                <div class="flex items-center gap-2" title="{{ $site }}: {{ number_format($uses) }} uses">
+                                                                    <div class="h-2.5 rounded-r {{ $barColor }}" style="width: {{ max($uses > 0 ? 1 : 0, round($uses / $topKeywordMax * 85, 1)) }}%"></div>
+                                                                    <span class="text-xs tabular-nums text-slate-600"><span class="sr-only">{{ $site }}: </span>{{ number_format($uses) }}</span>
+                                                                </div>
+                                                            @endforeach
+                                                        </div>
+                                                    </li>
+                                                @endforeach
+                                            </ul>
+                                        @else
+                                            <p class="mt-4 text-sm text-slate-600">No meaningful keywords to chart.</p>
+                                        @endif
+                                    </figure>
+                                    <figure class="lg:col-span-2" aria-labelledby="priority-chart-title">
+                                        <figcaption id="priority-chart-title" class="text-sm font-semibold text-slate-950">How many keywords need attention</figcaption>
+                                        <ul class="mt-4 grid gap-4">
+                                            @foreach($comparisonCharts['priority_counts'] as $priority => $count)
+                                                <li title="{{ $priority }}: {{ $count }} {{ \Illuminate\Support\Str::plural('keyword', $count) }}">
+                                                    <div class="flex items-baseline justify-between gap-2 text-sm">
+                                                        <span class="font-medium text-slate-800">{{ $priority }}</span>
+                                                        <span class="tabular-nums font-semibold text-slate-950">{{ $count }}</span>
+                                                    </div>
+                                                    <div class="mt-1 h-2.5 rounded-full bg-slate-100">
+                                                        <div class="h-2.5 rounded-full bg-[#257de0]" style="width: {{ round($count / $priorityMax * 100, 1) }}%"></div>
+                                                    </div>
+                                                    <p class="mt-1 text-xs text-slate-500">{{ $priorityHints[$priority] }}</p>
+                                                </li>
+                                            @endforeach
+                                        </ul>
+                                        <p class="mt-4 text-xs leading-5 text-slate-500">Counts are word uses on scanned pages, not Google traffic or rankings.</p>
+                                    </figure>
+                                </div>
+                            @endif
                             <div class="grid divide-y divide-slate-100 lg:grid-cols-3 lg:divide-x lg:divide-y-0">
                                 <div class="p-5 sm:p-6">
                                     <h3 class="text-sm font-semibold text-rose-700">Content gaps · {{ count($comparison['missing']) }}</h3>
@@ -200,7 +268,7 @@
                                 </div>
                             </div>
                             <div class="border-t border-slate-100 px-5 py-3 text-xs leading-5 text-slate-500 sm:px-6">
-                                Based on up to 10 scanned pages per site. A term missing from the scanned pages may still appear elsewhere on the site.
+                                Based on up to {{ \App\Services\WebsiteAuditService::MAX_PAGES }} scanned pages per site. A term missing from the scanned pages may still appear elsewhere on the site.
                             </div>
                         </section>
                     @endif

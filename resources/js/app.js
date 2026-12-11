@@ -86,6 +86,62 @@ if (dialog) {
         }
     };
 
+    const adviceBox = document.getElementById('fix-preview-advice');
+    let suggestedCode = { css: '', js: '' };
+
+    // Plain-language explanation, fix steps and starter code from App\Services\FixAdvisor.
+    const showAdvice = (advice) => {
+        adviceBox.hidden = !advice;
+
+        if (!advice) {
+            return;
+        }
+
+        adviceBox.querySelector('[data-advice-problem]').textContent = advice.problem;
+
+        const steps = adviceBox.querySelector('[data-advice-steps]');
+        steps.replaceChildren(...advice.steps.map((step) => {
+            const item = document.createElement('li');
+            item.textContent = step;
+
+            return item;
+        }));
+
+        suggestedCode = { css: advice.css, js: advice.js };
+        const code = [advice.css, advice.js].filter(Boolean).join('\n\n');
+        adviceBox.querySelector('[data-advice-code]').hidden = code === '';
+        adviceBox.querySelector('[data-advice-snippet]').textContent = code;
+
+        adviceBox.querySelector('[data-advice-console]').hidden = !advice.console_check;
+        adviceBox.querySelector('[data-advice-console-snippet]').textContent = advice.console_check ?? '';
+        adviceBox.querySelector('[data-advice-copy]').textContent = 'Copy';
+
+        const note = adviceBox.querySelector('[data-advice-note]');
+        note.hidden = !advice.code_note;
+        note.textContent = advice.code_note;
+        note.className = `rounded-lg px-3 py-2 text-xs leading-5 ${advice.third_party ? 'border border-sky-200 bg-sky-50 text-sky-900' : 'bg-white text-slate-600'}`;
+    };
+
+    adviceBox.querySelector('[data-advice-use]').addEventListener('click', () => {
+        form.elements.css.value = suggestedCode.css;
+        form.elements.js.value = suggestedCode.js;
+        (suggestedCode.css ? form.elements.css : form.elements.js).focus();
+    });
+
+    adviceBox.querySelector('[data-advice-copy]').addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        const snippet = adviceBox.querySelector('[data-advice-console-snippet]');
+
+        try {
+            await navigator.clipboard.writeText(snippet.textContent);
+            button.textContent = 'Copied';
+        } catch {
+            // Clipboard can be blocked (e.g. plain http); select the code so Ctrl+C works.
+            getSelection().selectAllChildren(snippet);
+            button.textContent = 'Press Ctrl+C';
+        }
+    });
+
     document.addEventListener('click', (event) => {
         const trigger = event.target.closest('[data-fix-preview]');
 
@@ -106,6 +162,8 @@ if (dialog) {
             form.elements.js.value = '';
             result.hidden = true;
         }
+
+        showAdvice(trigger.dataset.advice ? JSON.parse(trigger.dataset.advice) : null);
 
         const selector = trigger.dataset.selector;
         form.elements.css.placeholder = selector
@@ -248,3 +306,149 @@ if (pageList) {
     tools.classList.remove('hidden');
     tools.classList.add('flex');
 }
+
+/**
+ * Search Console graphs: hovering, tapping or using the arrow keys on any graph highlights the same day on
+ * every graph in the group and shows that day's numbers in a tooltip next to the pointer.
+ */
+document.querySelectorAll('[data-trend-hover]').forEach((group) => {
+    const points = JSON.parse(group.dataset.trendHover || '[]');
+    const charts = [...group.querySelectorAll('[data-trend-chart]')];
+
+    if (points.length === 0 || charts.length === 0) {
+        return;
+    }
+
+    const rows = [
+        ['Average position', 'position'],
+        ['Clicks', 'clicks'],
+        ['Impressions', 'impressions'],
+        ['CTR', 'ctr'],
+    ];
+    const viewBoxWidth = 800;
+    let activeIndex = null;
+
+    const nearestIndex = (svgX) => {
+        let best = 0;
+
+        points.forEach((point, index) => {
+            if (Math.abs(point.x - svgX) < Math.abs(points[best].x - svgX)) {
+                best = index;
+            }
+        });
+
+        return best;
+    };
+
+    const svgXFromPointer = (svg, clientX) => {
+        const pointer = svg.createSVGPoint();
+        pointer.x = clientX;
+        pointer.y = 0;
+
+        return pointer.matrixTransform(svg.getScreenCTM().inverse()).x;
+    };
+
+    const fillTooltip = (tooltip, point, metric) => {
+        const heading = document.createElement('p');
+        heading.className = 'mb-2 font-semibold text-slate-950';
+        heading.textContent = point.date;
+
+        const list = document.createElement('dl');
+        list.className = 'grid gap-1';
+
+        rows.forEach(([label, key]) => {
+            const row = document.createElement('div');
+            row.className = `flex items-baseline justify-between gap-3 ${key === metric ? 'font-semibold text-slate-950' : 'text-slate-600'}`;
+
+            const term = document.createElement('dt');
+            term.textContent = label;
+
+            const value = document.createElement('dd');
+            value.className = 'tabular-nums';
+            value.textContent = point[key];
+
+            row.append(term, value);
+            list.append(row);
+        });
+
+        tooltip.replaceChildren(heading, list);
+    };
+
+    const show = (index, activeChart) => {
+        activeIndex = index;
+        const point = points[index];
+
+        charts.forEach((chart) => {
+            const metric = chart.dataset.trendChart;
+            const crosshair = chart.querySelector('[data-trend-crosshair]');
+            const tooltip = chart.querySelector('[data-trend-tooltip]');
+
+            crosshair.setAttribute('visibility', 'visible');
+            crosshair.querySelector('line').setAttribute('x1', point.x);
+            crosshair.querySelector('line').setAttribute('x2', point.x);
+            crosshair.querySelector('circle').setAttribute('cx', point.x);
+            crosshair.querySelector('circle').setAttribute('cy', point.y[metric]);
+
+            if (chart !== activeChart) {
+                tooltip.hidden = true;
+
+                return;
+            }
+
+            fillTooltip(tooltip, point, metric);
+            tooltip.hidden = false;
+
+            const pointerLeft = (point.x / viewBoxWidth) * chart.clientWidth;
+            const gap = 14;
+            const fitsRight = pointerLeft + gap + tooltip.offsetWidth <= chart.clientWidth;
+            tooltip.style.left = `${fitsRight ? pointerLeft + gap : Math.max(0, pointerLeft - gap - tooltip.offsetWidth)}px`;
+        });
+    };
+
+    const hide = () => {
+        charts.forEach((chart) => {
+            chart.querySelector('[data-trend-crosshair]').setAttribute('visibility', 'hidden');
+            chart.querySelector('[data-trend-tooltip]').hidden = true;
+        });
+    };
+
+    charts.forEach((chart) => {
+        const svg = chart.querySelector('svg');
+        const tooltip = chart.querySelector('[data-trend-tooltip]');
+        tooltip.setAttribute('aria-live', 'polite');
+
+        const follow = (event) => show(nearestIndex(svgXFromPointer(svg, event.clientX)), chart);
+
+        svg.addEventListener('pointermove', follow);
+        svg.addEventListener('pointerdown', follow);
+        svg.addEventListener('pointerleave', (event) => {
+            if (event.pointerType === 'mouse') {
+                hide();
+            }
+        });
+        svg.addEventListener('focus', () => show(activeIndex ?? points.length - 1, chart));
+        svg.addEventListener('blur', hide);
+        svg.addEventListener('keydown', (event) => {
+            const moves = {
+                ArrowLeft: -1,
+                ArrowRight: 1,
+                Home: -points.length,
+                End: points.length,
+            };
+
+            if (event.key === 'Escape') {
+                hide();
+
+                return;
+            }
+
+            if (!(event.key in moves)) {
+                return;
+            }
+
+            event.preventDefault();
+            const next = Math.min(points.length - 1, Math.max(0, (activeIndex ?? points.length - 1) + moves[event.key]));
+            show(next, chart);
+        });
+    });
+});

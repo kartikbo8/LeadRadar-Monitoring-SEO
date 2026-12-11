@@ -208,7 +208,9 @@ it('renders the full report for the latest completed check', function () {
         ->assertSeeText('Security & hacking check')
         ->assertSeeText('What to fix')
         ->assertSee('data-endpoint="'.route('health-monitor.sites.fix-preview', $site->id).'"', false)
-        ->assertSee('data-viewport="mobile"', false);
+        ->assertSee('data-viewport="mobile"', false)
+        ->assertSee('data-advice=', false)
+        ->assertSee('div.header-navbar img', false);
 });
 
 it('downloads a completed report as a standalone HTML file for its owner only', function () {
