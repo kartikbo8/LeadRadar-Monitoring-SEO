@@ -142,9 +142,9 @@
                                     <div>
                                         <label for="range" class="mb-1.5 block text-sm font-medium text-slate-700">Date range</label>
                                         <select id="range" name="range" class="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100">
-                                            <option value="7" @selected($range === '7')>Last 7 days</option>
-                                            <option value="28" @selected($range === '28')>Last 28 days</option>
-                                            <option value="90" @selected($range === '90')>Last 90 days</option>
+                                            @foreach(\App\Http\Controllers\SearchConsoleController::RANGES as $rangeValue => $rangeLabel)
+                                                <option value="{{ $rangeValue }}" @selected($range === (string) $rangeValue)>{{ $rangeLabel }}</option>
+                                            @endforeach
                                         </select>
                                         @error('range')
                                             <p class="mt-1.5 text-sm text-rose-700">{{ $message }}</p>
@@ -185,49 +185,81 @@
                         </article>
                     </section>
 
-                    @if($selectedQuery !== '' && $selectedPage !== '')
-                        <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="ranking-trend-heading">
-                            <div class="flex flex-col gap-2 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-start sm:justify-between sm:px-6">
-                                <div class="min-w-0">
-                                    <h2 id="ranking-trend-heading" class="text-lg font-semibold text-slate-950">Daily Google average position</h2>
+                    @php($hasRankingTarget = $selectedQuery !== '' && $selectedPage !== '')
+                    <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="ranking-trend-heading">
+                        <div class="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 sm:px-6 lg:flex-row lg:items-start lg:justify-between">
+                            <div class="min-w-0">
+                                <h2 id="ranking-trend-heading" class="text-lg font-semibold text-slate-950">{{ $hasRankingTarget ? 'Daily Google average position' : 'Google ranking over time' }}</h2>
+                                @if($hasRankingTarget)
                                     <p class="mt-1 break-words text-sm font-medium text-slate-700">{{ $selectedQuery }}</p>
                                     <p class="mt-1 break-all text-xs leading-5 text-slate-500">{{ $selectedPage }}</p>
-                                </div>
-                                <span class="inline-flex w-fit shrink-0 items-center rounded-full bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700">{{ $selectedSite }}</span>
+                                @else
+                                    <p class="mt-1 text-sm text-slate-500">Whole website · {{ $selectedSite }}</p>
+                                @endif
                             </div>
+                            <nav aria-label="Graph period" class="flex flex-wrap gap-1.5">
+                                @foreach(\App\Http\Controllers\SearchConsoleController::RANGES as $rangeValue => $rangeLabel)
+                                    @php($isCurrentRange = $range === (string) $rangeValue)
+                                    <a
+                                        href="{{ route('search-console.index', array_filter(['site' => $selectedSite, 'range' => $rangeValue, 'query' => $selectedQuery, 'page' => $selectedPage], static fn ($value): bool => $value !== '')) }}"
+                                        @if($isCurrentRange) aria-current="true" @endif
+                                        class="rounded-full border px-3 py-1.5 text-xs font-semibold transition {{ $isCurrentRange ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50' }}"
+                                    >{{ str_replace('Last ', '', $rangeLabel) }}</a>
+                                @endforeach
+                            </nav>
+                        </div>
 
-                            @if($trend !== [])
-                                <div class="p-4 sm:p-6">
-                                    <p class="mb-3 text-xs leading-5 text-slate-500">Each point is the average position for this exact query and page on a day with Search Console data. Lower numbers are better; this is not a fixed rank.</p>
-                                    <div class="overflow-hidden">
-                                        <svg class="h-auto w-full" viewBox="0 0 800 220" role="img" aria-labelledby="ranking-chart-title ranking-chart-description">
-                                            <title id="ranking-chart-title">Daily average position for {{ $selectedQuery }}</title>
-                                            <desc id="ranking-chart-description">Average Google position over time for {{ $selectedPage }}. Lower positions are better.</desc>
-                                            <line x1="56" y1="25" x2="760" y2="25" stroke="#e2e8f0" stroke-dasharray="4 5"></line>
-                                            <line x1="56" y1="90" x2="760" y2="90" stroke="#e2e8f0" stroke-dasharray="4 5"></line>
-                                            <line x1="56" y1="155" x2="760" y2="155" stroke="#e2e8f0" stroke-dasharray="4 5"></line>
-                                            <text x="48" y="29" text-anchor="end" fill="#64748b" font-size="11">{{ number_format($chartData['best_position'], 1) }}</text>
-                                            <text x="48" y="159" text-anchor="end" fill="#64748b" font-size="11">{{ number_format($chartData['worst_position'], 1) }}</text>
-                                            <polyline points="{{ $chartData['polyline'] }}" fill="none" stroke="#4f46e5" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"></polyline>
-                                            @foreach($chartData['points'] as $point)
-                                                <circle cx="{{ $point['x'] }}" cy="{{ $point['y'] }}" r="4" fill="#4f46e5" stroke="white" stroke-width="2">
-                                                    <title>{{ $point['date'] }}: average position {{ number_format($point['position'], 1) }}, {{ number_format($point['clicks']) }} clicks, {{ number_format($point['impressions']) }} impressions</title>
-                                                </circle>
-                                                @if($point['date_label'] !== '')
-                                                    <text x="{{ $point['x'] }}" y="184" text-anchor="{{ $loop->first ? 'start' : ($loop->last ? 'end' : 'middle') }}" fill="#64748b" font-size="11">{{ $point['date_label'] }}</text>
-                                                @endif
-                                            @endforeach
-                                        </svg>
-                                    </div>
+                        @if($trend !== [] && $trendCharts !== null)
+                            <div class="grid gap-6 p-4 sm:p-6" data-trend-hover="{{ json_encode($trendHover) }}">
+                                <figure>
+                                    <figcaption class="mb-1 flex flex-wrap items-baseline justify-between gap-2">
+                                        <span class="text-sm font-semibold text-slate-950">Average position</span>
+                                        <span class="text-xs text-slate-500">Lower is better. Top of the graph = best ranking. This is not a fixed rank.</span>
+                                    </figcaption>
+                                    @include('companies._trend-chart', [
+                                        'chart' => $trendCharts['position'],
+                                        'metric' => 'position',
+                                        'chartId' => 'position-chart',
+                                        'title' => $hasRankingTarget ? 'Daily average position for '.$selectedQuery : 'Daily average Google position for the whole website',
+                                        'description' => 'Average Google position per day. Lower positions are better.',
+                                        'color' => '#4f46e5',
+                                    ])
+                                </figure>
+                                <div class="grid gap-6 lg:grid-cols-2">
+                                    <figure>
+                                        <figcaption class="mb-1 text-sm font-semibold text-slate-950">Clicks per day</figcaption>
+                                        @include('companies._trend-chart', [
+                                            'chart' => $trendCharts['clicks'],
+                                            'metric' => 'clicks',
+                                            'chartId' => 'clicks-chart',
+                                            'title' => 'Google clicks per day',
+                                            'description' => 'How many people clicked through to the website from Google each day.',
+                                            'color' => '#257de0',
+                                            'fontSize' => 17,
+                                        ])
+                                    </figure>
+                                    <figure>
+                                        <figcaption class="mb-1 text-sm font-semibold text-slate-950">Impressions per day</figcaption>
+                                        @include('companies._trend-chart', [
+                                            'chart' => $trendCharts['impressions'],
+                                            'metric' => 'impressions',
+                                            'chartId' => 'impressions-chart',
+                                            'title' => 'Google impressions per day',
+                                            'description' => 'How many times the website appeared in Google results each day.',
+                                            'color' => '#257de0',
+                                            'fontSize' => 17,
+                                        ])
+                                    </figure>
                                 </div>
-                            @else
-                                <div class="px-5 py-10 text-center sm:px-6">
-                                    <h3 class="text-sm font-semibold text-slate-900">No daily ranking data for this page and keyword</h3>
-                                    <p class="mx-auto mt-2 max-w-xl text-sm leading-6 text-slate-500">Confirm the selected property includes this page and try a longer date range. Search Console may omit low-volume queries and can delay recent data.</p>
-                                </div>
-                            @endif
-                        </section>
-                    @endif
+                                <p class="text-xs leading-5 text-slate-500">Move the mouse over any graph (or tap it on a phone) to see that day's position, clicks, impressions and CTR. Days without any Google data are skipped.</p>
+                            </div>
+                        @else
+                            <div class="px-5 py-10 text-center sm:px-6">
+                                <h3 class="text-sm font-semibold text-slate-900">{{ $hasRankingTarget ? 'No daily ranking data for this page and keyword' : 'No daily Google data for this period' }}</h3>
+                                <p class="mx-auto mt-2 max-w-xl text-sm leading-6 text-slate-500">Try a longer period. Search Console may omit low-volume queries and can delay recent data.</p>
+                            </div>
+                        @endif
+                    </section>
 
                     <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="query-heading">
                         <div class="flex flex-col gap-2 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">

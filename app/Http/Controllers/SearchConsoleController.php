@@ -8,6 +8,7 @@ use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -21,6 +22,27 @@ class SearchConsoleController extends Controller
 
     private const RANKING_TARGET_SESSION_KEY = 'google_search_console_ranking_target';
 
+    /**
+     * Selectable report lengths in days. Google keeps about 16 months of Search Console data.
+     */
+    public const RANGES = [
+        '7' => 'Last 7 days',
+        '28' => 'Last 28 days',
+        '90' => 'Last 3 months',
+        '180' => 'Last 6 months',
+        '365' => 'Last 12 months',
+        '480' => 'Last 16 months',
+    ];
+
+    /** Plot area inside the 800x220 chart view box. */
+    private const CHART_LEFT = 56;
+
+    private const CHART_RIGHT = 760;
+
+    private const CHART_TOP = 25;
+
+    private const CHART_BOTTOM = 155;
+
     public function index(Request $request, GoogleSearchConsoleService $searchConsoleService): View
     {
         $rankingTarget = $this->validatedRankingTarget($request);
@@ -33,7 +55,8 @@ class SearchConsoleController extends Controller
         $summary = null;
         $rows = [];
         $trend = [];
-        $chartData = $this->rankingChartData($trend);
+        $trendCharts = null;
+        $trendHover = [];
         $searchError = $request->session()->get('search_console_error');
         $token = null;
 
@@ -54,7 +77,7 @@ class SearchConsoleController extends Controller
                 if ($request->query->has('site')) {
                     $validated = $request->validate([
                         'site' => ['required', 'string', Rule::in(array_column($sites, 'site_url'))],
-                        'range' => ['required', Rule::in(['7', '28', '90'])],
+                        'range' => ['required', Rule::in(array_map('strval', array_keys(self::RANGES)))],
                     ]);
 
                     $selectedSite = $validated['site'];
@@ -74,7 +97,12 @@ class SearchConsoleController extends Controller
                     $summary = $report['summary'];
                     $rows = $report['rows'];
                     $trend = $report['trend'] ?? [];
-                    $chartData = $this->rankingChartData($trend);
+                    $trendCharts = [
+                        'position' => $this->trendChart($trend, 'position'),
+                        'clicks' => $this->trendChart($trend, 'clicks'),
+                        'impressions' => $this->trendChart($trend, 'impressions'),
+                    ];
+                    $trendHover = $this->trendHoverPoints($trend, $trendCharts);
                 }
             } catch (SearchConsoleException $exception) {
                 $searchError = $exception->getMessage();
@@ -92,7 +120,8 @@ class SearchConsoleController extends Controller
             'summary',
             'rows',
             'trend',
-            'chartData',
+            'trendCharts',
+            'trendHover',
             'searchError',
             'token',
         ));
@@ -106,6 +135,13 @@ class SearchConsoleController extends Controller
             return redirect()
                 ->route('search-console.index', $rankingTarget)
                 ->with('search_console_error', 'Google Search Console is not configured. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI on the server.');
+        }
+
+        $callbackOrigin = $this->origin((string) config('services.google.redirect_uri'));
+
+        // The OAuth state lives in this host's session cookie, so start on the host Google returns to (e.g. 127.0.0.1 vs localhost).
+        if ($callbackOrigin !== null && $callbackOrigin !== $this->origin($request->getSchemeAndHttpHost())) {
+            return redirect()->away($callbackOrigin.$request->getRequestUri());
         }
 
         if ($rankingTarget === []) {
@@ -208,6 +244,24 @@ class SearchConsoleController extends Controller
     }
 
     /**
+     * Normalized scheme, host and port of a URL, such as "http://localhost:8000".
+     */
+    private function origin(string $url): ?string
+    {
+        $parts = parse_url($url);
+
+        if (! is_array($parts) || ! isset($parts['scheme'], $parts['host'])) {
+            return null;
+        }
+
+        $scheme = strtolower($parts['scheme']);
+        $port = $parts['port'] ?? ($scheme === 'https' ? 443 : 80);
+        $defaultPort = $scheme === 'https' ? 443 : 80;
+
+        return $scheme.'://'.strtolower($parts['host']).($port === $defaultPort ? '' : ':'.$port);
+    }
+
+    /**
      * @return array{query: string, page: string}|array{}
      */
     private function validatedRankingTarget(Request $request): array
@@ -223,67 +277,119 @@ class SearchConsoleController extends Controller
     }
 
     /**
+     * Every day's numbers with its spot on each chart, read by the hover tooltip script.
+     *
      * @param  list<array{date: string, clicks: float, impressions: float, ctr: float, position: float}>  $trend
-     * @return array{
-     *     points: list<array{x: float, y: float, date: string, date_label: string, position: float, clicks: float, impressions: float}>,
-     *     polyline: string,
-     *     best_position: float|null,
-     *     worst_position: float|null
-     * }
+     * @param  array<string, array{points: list<array{x: float, y: float, date: string}>}>  $charts
+     * @return list<array{x: float, y: array<string, float>, date: string, position: string, clicks: string, impressions: string, ctr: string}>
      */
-    private function rankingChartData(array $trend): array
+    private function trendHoverPoints(array $trend, array $charts): array
     {
-        if ($trend === []) {
-            return [
-                'points' => [],
-                'polyline' => '',
-                'best_position' => null,
-                'worst_position' => null,
+        $byDate = array_column($trend, null, 'date');
+        $hoverPoints = [];
+
+        foreach ($charts['position']['points'] as $index => $point) {
+            $day = $byDate[$point['date']];
+            $hoverPoints[] = [
+                'x' => $point['x'],
+                'y' => array_map(static fn (array $chart): float => $chart['points'][$index]['y'], $charts),
+                'date' => Carbon::parse($point['date'])->format('D, j M Y'),
+                'position' => number_format((float) $day['position'], 1),
+                'clicks' => number_format((float) $day['clicks']),
+                'impressions' => number_format((float) $day['impressions']),
+                'ctr' => number_format((float) $day['ctr'] * 100, 1).'%',
             ];
         }
 
-        $positions = array_map(
-            static fn (array $point): float => (float) $point['position'],
-            $trend,
-        );
-        $bestPosition = min($positions);
-        $worstPosition = max($positions);
-        $positionRange = $worstPosition - $bestPosition;
-        $pointCount = count($trend);
-        $labelIndexes = array_unique([0, intdiv($pointCount - 1, 2), $pointCount - 1]);
+        return $hoverPoints;
+    }
+
+    /**
+     * Plot one daily metric as an SVG line inside an 800x220 view box.
+     *
+     * Average position is drawn with the best (lowest) value at the top; counts start at zero at the bottom.
+     *
+     * @param  list<array{date: string, clicks: float, impressions: float, ctr: float, position: float}>  $trend
+     * @param  'position'|'clicks'|'impressions'  $metric
+     * @return array{
+     *     points: list<array{x: float, y: float, date: string, value: float, tooltip: string}>,
+     *     polyline: string,
+     *     axis_labels: list<array{y: float, text: string}>,
+     *     date_labels: list<array{x: float, text: string, anchor: string}>,
+     *     show_markers: bool
+     * }
+     */
+    private function trendChart(array $trend, string $metric): array
+    {
+        if ($trend === []) {
+            return ['points' => [], 'polyline' => '', 'axis_labels' => [], 'date_labels' => [], 'show_markers' => false];
+        }
+
+        usort($trend, static fn (array $first, array $second): int => strcmp($first['date'], $second['date']));
+
+        $values = array_map(static fn (array $point): float => (float) $point[$metric], $trend);
+        $isPosition = $metric === 'position';
+        $topValue = $isPosition ? min($values) : max($values);
+        $bottomValue = $isPosition ? max($values) : 0.0;
+        $valueSpan = $bottomValue - $topValue;
+        $firstDay = Carbon::parse($trend[0]['date']);
+        $daySpan = max(1, $firstDay->diffInDays(Carbon::parse($trend[count($trend) - 1]['date'])));
+        $dateFormat = $daySpan > 120 ? 'M Y' : 'j M';
+        $format = static fn (float $value): string => $isPosition ? number_format($value, 1) : number_format($value);
         $points = [];
 
-        foreach (array_values($trend) as $index => $point) {
-            $x = $pointCount === 1
-                ? 408
-                : 56 + ($index / ($pointCount - 1)) * 704;
-            $y = $positionRange === 0
-                ? 90
-                : 25 + (((float) $point['position'] - $bestPosition) / $positionRange) * 130;
+        foreach ($trend as $point) {
+            $value = (float) $point[$metric];
+            $x = count($trend) === 1
+                ? self::CHART_LEFT + (self::CHART_RIGHT - self::CHART_LEFT) / 2
+                : self::CHART_LEFT + ($firstDay->diffInDays(Carbon::parse($point['date'])) / $daySpan) * (self::CHART_RIGHT - self::CHART_LEFT);
+            $y = $valueSpan == 0
+                ? (self::CHART_TOP + self::CHART_BOTTOM) / 2
+                : self::CHART_TOP + (($value - $topValue) / $valueSpan) * (self::CHART_BOTTOM - self::CHART_TOP);
 
             $points[] = [
                 'x' => round($x, 1),
                 'y' => round($y, 1),
                 'date' => $point['date'],
-                'date_label' => in_array($index, $labelIndexes, true)
-                    ? substr($point['date'], 5)
-                    : '',
-                'position' => (float) $point['position'],
-                'clicks' => (float) $point['clicks'],
-                'impressions' => (float) $point['impressions'],
+                'value' => $value,
+                'tooltip' => sprintf(
+                    '%s: average position %s, %s clicks, %s impressions',
+                    Carbon::parse($point['date'])->format('j M Y'),
+                    number_format((float) $point['position'], 1),
+                    number_format((float) $point['clicks']),
+                    number_format((float) $point['impressions']),
+                ),
             ];
         }
 
-        $polyline = implode(' ', array_map(
-            static fn (array $point): string => sprintf('%.1f,%.1f', $point['x'], $point['y']),
-            $points,
-        ));
+        $labelSteps = min(5, count($points)) - 1;
+        $labelIndexes = $labelSteps === 0 ? [0] : array_values(array_unique(array_map(
+            static fn (int $step): int => (int) round($step / $labelSteps * (count($points) - 1)),
+            range(0, $labelSteps),
+        )));
+        $dateLabels = [];
+
+        foreach ($labelIndexes as $position => $index) {
+            $dateLabels[] = [
+                'x' => $points[$index]['x'],
+                'text' => Carbon::parse($points[$index]['date'])->format($dateFormat),
+                'anchor' => $position === 0 ? 'start' : ($position === count($labelIndexes) - 1 ? 'end' : 'middle'),
+            ];
+        }
 
         return [
             'points' => $points,
-            'polyline' => $polyline,
-            'best_position' => $bestPosition,
-            'worst_position' => $worstPosition,
+            'polyline' => implode(' ', array_map(
+                static fn (array $point): string => sprintf('%.1f,%.1f', $point['x'], $point['y']),
+                $points,
+            )),
+            'axis_labels' => [
+                ['y' => self::CHART_TOP, 'text' => $format($topValue)],
+                ['y' => (self::CHART_TOP + self::CHART_BOTTOM) / 2, 'text' => $format(($topValue + $bottomValue) / 2)],
+                ['y' => self::CHART_BOTTOM, 'text' => $format($bottomValue)],
+            ],
+            'date_labels' => $dateLabels,
+            'show_markers' => count($points) <= 31,
         ];
     }
 }

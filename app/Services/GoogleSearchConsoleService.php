@@ -159,30 +159,28 @@ class GoogleSearchConsoleService
             ];
         }
 
-        if ($selectedQuery !== null && $selectedPage !== null) {
-            [$token, $trendPayload] = $this->request(
-                $token,
-                self::API_BASE_URL.'/sites/'.rawurlencode($siteUrl).'/searchAnalytics/query',
-                $baseQuery + ['dimensions' => ['date'], 'rowLimit' => 500],
-            );
+        [$token, $trendPayload] = $this->request(
+            $token,
+            self::API_BASE_URL.'/sites/'.rawurlencode($siteUrl).'/searchAnalytics/query',
+            $baseQuery + ['dimensions' => ['date'], 'rowLimit' => 500],
+        );
 
-            foreach (($trendPayload['rows'] ?? []) as $row) {
-                $date = is_array($row) && is_array($row['keys'] ?? null)
-                    ? ($row['keys'][0] ?? null)
-                    : null;
+        foreach (($trendPayload['rows'] ?? []) as $row) {
+            $date = is_array($row) && is_array($row['keys'] ?? null)
+                ? ($row['keys'][0] ?? null)
+                : null;
 
-                if (! is_string($date)) {
-                    continue;
-                }
-
-                $trend[] = [
-                    'date' => $date,
-                    'clicks' => $this->numericMetric($row, 'clicks'),
-                    'impressions' => $this->numericMetric($row, 'impressions'),
-                    'ctr' => $this->numericMetric($row, 'ctr'),
-                    'position' => $this->numericMetric($row, 'position'),
-                ];
+            if (! is_string($date)) {
+                continue;
             }
+
+            $trend[] = [
+                'date' => $date,
+                'clicks' => $this->numericMetric($row, 'clicks'),
+                'impressions' => $this->numericMetric($row, 'impressions'),
+                'ctr' => $this->numericMetric($row, 'ctr'),
+                'position' => $this->numericMetric($row, 'position'),
+            ];
         }
 
         return [

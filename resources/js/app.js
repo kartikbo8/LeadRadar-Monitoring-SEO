@@ -248,3 +248,149 @@ if (pageList) {
     tools.classList.remove('hidden');
     tools.classList.add('flex');
 }
+
+/**
+ * Search Console graphs: hovering, tapping or using the arrow keys on any graph highlights the same day on
+ * every graph in the group and shows that day's numbers in a tooltip next to the pointer.
+ */
+document.querySelectorAll('[data-trend-hover]').forEach((group) => {
+    const points = JSON.parse(group.dataset.trendHover || '[]');
+    const charts = [...group.querySelectorAll('[data-trend-chart]')];
+
+    if (points.length === 0 || charts.length === 0) {
+        return;
+    }
+
+    const rows = [
+        ['Average position', 'position'],
+        ['Clicks', 'clicks'],
+        ['Impressions', 'impressions'],
+        ['CTR', 'ctr'],
+    ];
+    const viewBoxWidth = 800;
+    let activeIndex = null;
+
+    const nearestIndex = (svgX) => {
+        let best = 0;
+
+        points.forEach((point, index) => {
+            if (Math.abs(point.x - svgX) < Math.abs(points[best].x - svgX)) {
+                best = index;
+            }
+        });
+
+        return best;
+    };
+
+    const svgXFromPointer = (svg, clientX) => {
+        const pointer = svg.createSVGPoint();
+        pointer.x = clientX;
+        pointer.y = 0;
+
+        return pointer.matrixTransform(svg.getScreenCTM().inverse()).x;
+    };
+
+    const fillTooltip = (tooltip, point, metric) => {
+        const heading = document.createElement('p');
+        heading.className = 'mb-2 font-semibold text-slate-950';
+        heading.textContent = point.date;
+
+        const list = document.createElement('dl');
+        list.className = 'grid gap-1';
+
+        rows.forEach(([label, key]) => {
+            const row = document.createElement('div');
+            row.className = `flex items-baseline justify-between gap-3 ${key === metric ? 'font-semibold text-slate-950' : 'text-slate-600'}`;
+
+            const term = document.createElement('dt');
+            term.textContent = label;
+
+            const value = document.createElement('dd');
+            value.className = 'tabular-nums';
+            value.textContent = point[key];
+
+            row.append(term, value);
+            list.append(row);
+        });
+
+        tooltip.replaceChildren(heading, list);
+    };
+
+    const show = (index, activeChart) => {
+        activeIndex = index;
+        const point = points[index];
+
+        charts.forEach((chart) => {
+            const metric = chart.dataset.trendChart;
+            const crosshair = chart.querySelector('[data-trend-crosshair]');
+            const tooltip = chart.querySelector('[data-trend-tooltip]');
+
+            crosshair.setAttribute('visibility', 'visible');
+            crosshair.querySelector('line').setAttribute('x1', point.x);
+            crosshair.querySelector('line').setAttribute('x2', point.x);
+            crosshair.querySelector('circle').setAttribute('cx', point.x);
+            crosshair.querySelector('circle').setAttribute('cy', point.y[metric]);
+
+            if (chart !== activeChart) {
+                tooltip.hidden = true;
+
+                return;
+            }
+
+            fillTooltip(tooltip, point, metric);
+            tooltip.hidden = false;
+
+            const pointerLeft = (point.x / viewBoxWidth) * chart.clientWidth;
+            const gap = 14;
+            const fitsRight = pointerLeft + gap + tooltip.offsetWidth <= chart.clientWidth;
+            tooltip.style.left = `${fitsRight ? pointerLeft + gap : Math.max(0, pointerLeft - gap - tooltip.offsetWidth)}px`;
+        });
+    };
+
+    const hide = () => {
+        charts.forEach((chart) => {
+            chart.querySelector('[data-trend-crosshair]').setAttribute('visibility', 'hidden');
+            chart.querySelector('[data-trend-tooltip]').hidden = true;
+        });
+    };
+
+    charts.forEach((chart) => {
+        const svg = chart.querySelector('svg');
+        const tooltip = chart.querySelector('[data-trend-tooltip]');
+        tooltip.setAttribute('aria-live', 'polite');
+
+        const follow = (event) => show(nearestIndex(svgXFromPointer(svg, event.clientX)), chart);
+
+        svg.addEventListener('pointermove', follow);
+        svg.addEventListener('pointerdown', follow);
+        svg.addEventListener('pointerleave', (event) => {
+            if (event.pointerType === 'mouse') {
+                hide();
+            }
+        });
+        svg.addEventListener('focus', () => show(activeIndex ?? points.length - 1, chart));
+        svg.addEventListener('blur', hide);
+        svg.addEventListener('keydown', (event) => {
+            const moves = {
+                ArrowLeft: -1,
+                ArrowRight: 1,
+                Home: -points.length,
+                End: points.length,
+            };
+
+            if (event.key === 'Escape') {
+                hide();
+
+                return;
+            }
+
+            if (!(event.key in moves)) {
+                return;
+            }
+
+            event.preventDefault();
+            const next = Math.min(points.length - 1, Math.max(0, (activeIndex ?? points.length - 1) + moves[event.key]));
+            show(next, chart);
+        });
+    });
+});
