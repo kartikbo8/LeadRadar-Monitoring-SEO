@@ -1,0 +1,74 @@
+# Auto-deploy LeadRadar to alwaysdata on every push to main.
+# Save this file in your repo at: .github/workflows/deploy.yml
+name: Deploy to alwaysdata
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  SSH_HOST: ssh-kartikey.alwaysdata.net
+  SSH_USER: kartikey
+  APP_DIR: /home/kartikey/leadradar
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+
+      - name: Install PHP dependencies (production)
+        run: composer install --no-dev --optimize-autoloader --no-interaction --no-progress --no-scripts
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Build frontend assets
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+
+      - name: Set up SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+
+      - name: Upload files
+        run: |
+          rsync -az --delete \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='node_modules/' \
+            --exclude='.env' \
+            --exclude='storage/' \
+            --exclude='database/database.sqlite' \
+            --exclude='bootstrap/cache/*.php' \
+            --exclude='tests/' \
+            --exclude='.claude/' \
+            ./ "$SSH_USER@$SSH_HOST:$APP_DIR/"
+
+      - name: Run migrations and refresh caches
+        run: |
+          ssh "$SSH_USER@$SSH_HOST" "cd $APP_DIR && \
+            php artisan package:discover --ansi && \
+            php artisan migrate --force && \
+            php artisan optimize:clear && \
+            php artisan config:cache && \
+            php artisan view:cache && \
+            php artisan queue:restart"
