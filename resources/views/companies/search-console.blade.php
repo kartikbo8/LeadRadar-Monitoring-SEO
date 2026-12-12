@@ -125,6 +125,7 @@
                                         <input type="hidden" name="query" value="{{ $selectedQuery }}">
                                         <input type="hidden" name="page" value="{{ $selectedPage }}">
                                     @endif
+                                    <input type="hidden" name="min_impressions" value="{{ $minImpressions }}">
                                     <div class="min-w-0">
                                         <label for="site" class="mb-1.5 block text-sm font-medium text-slate-700">Search Console property</label>
                                         <select id="site" name="site" required class="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100">
@@ -193,6 +194,7 @@
                                 @if($hasRankingTarget)
                                     <p class="mt-1 break-words text-sm font-medium text-slate-700">{{ $selectedQuery }}</p>
                                     <p class="mt-1 break-all text-xs leading-5 text-slate-500">{{ $selectedPage }}</p>
+                                    <a href="{{ route('search-console.index', ['site' => $selectedSite, 'range' => $range, 'min_impressions' => $minImpressions]) }}" class="mt-2 inline-block text-xs font-semibold text-indigo-700 hover:text-indigo-900">← Show the whole website instead</a>
                                 @else
                                     <p class="mt-1 text-sm text-slate-500">Whole website · {{ $selectedSite }}</p>
                                 @endif
@@ -201,7 +203,7 @@
                                 @foreach(\App\Http\Controllers\SearchConsoleController::RANGES as $rangeValue => $rangeLabel)
                                     @php($isCurrentRange = $range === (string) $rangeValue)
                                     <a
-                                        href="{{ route('search-console.index', array_filter(['site' => $selectedSite, 'range' => $rangeValue, 'query' => $selectedQuery, 'page' => $selectedPage], static fn ($value): bool => $value !== '')) }}"
+                                        href="{{ route('search-console.index', array_filter(['site' => $selectedSite, 'range' => $rangeValue, 'query' => $selectedQuery, 'page' => $selectedPage, 'min_impressions' => $minImpressions], static fn ($value): bool => $value !== '')) }}"
                                         @if($isCurrentRange) aria-current="true" @endif
                                         class="rounded-full border px-3 py-1.5 text-xs font-semibold transition {{ $isCurrentRange ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50' }}"
                                     >{{ str_replace('Last ', '', $rangeLabel) }}</a>
@@ -256,7 +258,11 @@
                         @else
                             <div class="px-5 py-10 text-center sm:px-6">
                                 <h3 class="text-sm font-semibold text-slate-900">{{ $hasRankingTarget ? 'No daily ranking data for this page and keyword' : 'No daily Google data for this period' }}</h3>
-                                <p class="mx-auto mt-2 max-w-xl text-sm leading-6 text-slate-500">Try a longer period. Search Console may omit low-volume queries and can delay recent data.</p>
+                                @if($hasRankingTarget)
+                                    <p class="mx-auto mt-2 max-w-xl text-sm leading-6 text-slate-500">Google did not show <span class="font-medium text-slate-700">{{ $selectedPage }}</span> for "<span class="font-medium text-slate-700">{{ $selectedQuery }}</span>" in this period, so there is no ranking to draw. Try a longer period, or check the table below to see which page Google shows for this keyword.</p>
+                                @else
+                                    <p class="mx-auto mt-2 max-w-xl text-sm leading-6 text-slate-500">Try a longer period. Search Console may omit low-volume queries and can delay recent data.</p>
+                                @endif
                             </div>
                         @endif
                     </section>
@@ -265,46 +271,92 @@
                         <div class="flex flex-col gap-2 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
                             <div>
                                 <h2 id="query-heading" class="text-lg font-semibold text-slate-950">Queries and ranking pages</h2>
-                                <p class="mt-1 text-sm text-slate-500">{{ $selectedSite }} · up to {{ number_format(count($rows)) }} query/page rows</p>
+                                <p class="mt-1 text-sm text-slate-500">{{ $selectedSite }} · sorted by Google rank, best first</p>
                             </div>
                             <span class="inline-flex w-fit items-center gap-2 rounded-full bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700">
                                 Average position is not a fixed rank
                             </span>
                         </div>
 
+                        @php($hiddenRowCount = $allRowCount - count($rows))
+                        <div class="flex flex-col gap-2 border-b border-slate-100 bg-slate-50/60 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                            <nav aria-label="Minimum impressions" class="flex flex-wrap items-center gap-1.5">
+                                <span class="mr-1 text-xs font-medium text-slate-600">Show queries seen</span>
+                                @foreach(\App\Http\Controllers\SearchConsoleController::MIN_IMPRESSIONS as $minValue => $minLabel)
+                                    @php($isCurrentMin = $minImpressions === (string) $minValue)
+                                    <a
+                                        href="{{ route('search-console.index', array_filter(['site' => $selectedSite, 'range' => $range, 'query' => $selectedQuery, 'page' => $selectedPage, 'min_impressions' => (string) $minValue], static fn ($value): bool => $value !== '')) }}#query-heading"
+                                        @if($isCurrentMin) aria-current="true" @endif
+                                        class="rounded-full border px-3 py-1 text-xs font-semibold transition {{ $isCurrentMin ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50' }}"
+                                    >{{ $minLabel === 'All' ? 'All' : $minLabel.' times' }}</a>
+                                @endforeach
+                            </nav>
+                            <p class="text-xs text-slate-500">
+                                Showing {{ number_format(count($rows)) }} of {{ number_format($allRowCount) }}
+                                @if($hiddenRowCount > 0)
+                                    · {{ number_format($hiddenRowCount) }} hidden with fewer than {{ $minImpressions }} impressions
+                                @endif
+                            </p>
+                        </div>
+
                         @if($rows !== [])
+                            @php($groupStyles = [
+                                ['card' => 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100', 'badge' => 'bg-emerald-100 text-emerald-800', 'heading' => 'bg-emerald-50 text-emerald-900'],
+                                ['card' => 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100', 'badge' => 'bg-amber-100 text-amber-900', 'heading' => 'bg-amber-50 text-amber-950'],
+                                ['card' => 'border-orange-200 bg-orange-50 text-orange-900 hover:bg-orange-100', 'badge' => 'bg-orange-100 text-orange-900', 'heading' => 'bg-orange-50 text-orange-950'],
+                                ['card' => 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100', 'badge' => 'bg-slate-200 text-slate-700', 'heading' => 'bg-slate-100 text-slate-800'],
+                            ])
+                            <nav aria-label="Keywords by Google page" class="grid grid-cols-2 gap-3 border-b border-slate-100 px-5 py-4 sm:px-6 lg:grid-cols-4">
+                                @foreach($rankGroups as $groupIndex => $group)
+                                    <a href="#{{ $group['key'] }}" class="rounded-xl border px-4 py-3 transition {{ $groupStyles[$groupIndex]['card'] }}">
+                                        <span class="block text-2xl font-bold">{{ number_format(count($group['rows'])) }}</span>
+                                        <span class="mt-0.5 block text-xs font-semibold">{{ $group['label'] }}</span>
+                                    </a>
+                                @endforeach
+                            </nav>
                             <div class="overflow-x-auto">
                                 <table class="w-full min-w-[820px] text-left text-sm">
                                     <thead class="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
                                         <tr>
-                                            <th scope="col" class="px-5 py-3 sm:px-6">Search query</th>
-                                            <th scope="col" class="px-5 py-3">Avg. position</th>
+                                            <th scope="col" class="px-5 py-3 sm:px-6">Google rank</th>
+                                            <th scope="col" class="px-5 py-3">Search query</th>
                                             <th scope="col" class="px-5 py-3">Clicks</th>
                                             <th scope="col" class="px-5 py-3">Impressions</th>
                                             <th scope="col" class="px-5 py-3">CTR</th>
                                             <th scope="col" class="px-5 py-3 sm:px-6">Page shown</th>
                                         </tr>
                                     </thead>
-                                    <tbody class="divide-y divide-slate-100">
-                                        @foreach($rows as $row)
+                                    @foreach($rankGroups as $groupIndex => $group)
+                                        @continue($group['rows'] === [])
+                                        <tbody id="{{ $group['key'] }}" class="scroll-mt-20 divide-y divide-slate-100 border-t border-slate-200">
+                                            <tr>
+                                                <th scope="colgroup" colspan="6" class="px-5 py-3 text-left sm:px-6 {{ $groupStyles[$groupIndex]['heading'] }}">
+                                                    <span class="text-sm font-semibold">{{ $group['label'] }} · {{ number_format(count($group['rows'])) }} {{ Str::plural('keyword', count($group['rows'])) }}</span>
+                                                    <span class="mt-0.5 block text-xs font-normal opacity-80">{{ $group['hint'] }}</span>
+                                                </th>
+                                            </tr>
+                                        @foreach($group['rows'] as $row)
+                                            @php($rank = max(1, (int) round($row['position'])))
                                             <tr class="align-top transition hover:bg-slate-50/70">
-                                                <td class="max-w-xs px-5 py-4 font-medium text-slate-900 sm:px-6">{{ $row['query'] }}</td>
-                                                <td class="whitespace-nowrap px-5 py-4">
-                                                    <span @class([
-                                                        'inline-flex min-w-12 justify-center rounded-full px-2.5 py-1 text-xs font-semibold',
-                                                        'bg-emerald-50 text-emerald-700' => $row['position'] <= 10,
-                                                        'bg-amber-50 text-amber-800' => $row['position'] > 10 && $row['position'] <= 30,
-                                                        'bg-slate-100 text-slate-700' => $row['position'] > 30,
-                                                    ])>{{ number_format($row['position'], 1) }}</span>
+                                                <td class="whitespace-nowrap px-5 py-4 sm:px-6">
+                                                    <span class="inline-flex min-w-12 justify-center rounded-full px-2.5 py-1 text-sm font-bold {{ $groupStyles[$groupIndex]['badge'] }}">#{{ $rank }}</span>
+                                                    <span class="mt-1 block text-xs text-slate-500">avg {{ number_format($row['position'], 1) }}</span>
                                                 </td>
+                                                <td class="max-w-xs px-5 py-4 font-medium text-slate-900">{{ $row['query'] }}</td>
                                                 <td class="whitespace-nowrap px-5 py-4 text-slate-700">{{ number_format($row['clicks']) }}</td>
                                                 <td class="whitespace-nowrap px-5 py-4 text-slate-700">{{ number_format($row['impressions']) }}</td>
                                                 <td class="whitespace-nowrap px-5 py-4 text-slate-700">{{ number_format($row['ctr'] * 100, 1) }}%</td>
                                                 <td class="max-w-sm px-5 py-4 text-xs leading-5 text-slate-600 sm:px-6"><span class="block truncate">{{ $row['page'] }}</span></td>
                                             </tr>
                                         @endforeach
-                                    </tbody>
+                                        </tbody>
+                                    @endforeach
                                 </table>
+                            </div>
+                        @elseif($allRowCount > 0)
+                            <div class="px-5 py-12 text-center sm:px-6">
+                                <h3 class="text-sm font-semibold text-slate-900">No query was seen {{ $minImpressions }}+ times in this period</h3>
+                                <p class="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">Choose a smaller filter above or a longer period to see the {{ number_format($allRowCount) }} hidden queries.</p>
                             </div>
                         @else
                             <div class="px-5 py-12 text-center sm:px-6">

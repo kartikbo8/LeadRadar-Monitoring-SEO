@@ -154,6 +154,13 @@ it('shows authorized query, ranking page, and performance metrics for a selected
                 'position' => 12.7,
             ],
             'rows' => [[
+                'query' => 'bulk packaging boxes',
+                'page' => 'https://example.com/boxes',
+                'clicks' => 40,
+                'impressions' => 1900,
+                'ctr' => 0.021,
+                'position' => 14.6,
+            ], [
                 'query' => 'industrial packaging supplier',
                 'page' => 'https://example.com/packaging',
                 'clicks' => 24,
@@ -168,12 +175,81 @@ it('shows authorized query, ranking page, and performance metrics for a selected
     $this->withSession(['google_search_console_token' => $encryptedToken])
         ->get('/search-console?site=sc-domain%3Aexample.com&range=28')
         ->assertOk()
-        ->assertSeeText('industrial packaging supplier')
+        ->assertSeeTextInOrder([
+            '1', 'Rank 1–10 · Google page 1', '1', 'Rank 11–20 · Google page 2', '0', 'Rank 21–30 · Google page 3', '0', 'Rank 31+',
+            'Rank 1–10 · Google page 1 · 1 keyword', '#4', 'avg 4.2', 'industrial packaging supplier',
+            'Rank 11–20 · Google page 2 · 1 keyword', '#15', 'avg 14.6', 'bulk packaging boxes',
+        ])
+        ->assertDontSeeText('Rank 21–30 · Google page 3 · ')
         ->assertSeeText('https://example.com/packaging')
         ->assertSeeText('125')
         ->assertSeeText('2,300')
-        ->assertSeeText('4.2')
         ->assertSeeText('Average position is not a fixed rank');
+});
+
+it('hides queries seen fewer than 10 times unless the user picks another filter', function () {
+    configuredGoogleSearchConsole();
+    $this->travelTo(Carbon::parse('2026-11-16 12:00:00'));
+
+    $token = validSearchConsoleToken();
+    $searchConsoleService = $this->mock(GoogleSearchConsoleService::class);
+    $searchConsoleService->shouldReceive('isConfigured')->andReturn(true);
+    $searchConsoleService->shouldReceive('listSites')->andReturn([
+        'token' => $token,
+        'sites' => [['site_url' => 'sc-domain:example.com', 'permission_level' => 'siteOwner']],
+    ]);
+    $searchConsoleService->shouldReceive('searchAnalytics')->twice()->andReturn([
+        'token' => $token,
+        'summary' => ['clicks' => 30, 'impressions' => 400, 'ctr' => 0.075, 'position' => 6.0],
+        'rows' => [
+            ['query' => 'office chairs', 'page' => 'https://example.com/chairs', 'clicks' => 30, 'impressions' => 397, 'ctr' => 0.0756, 'position' => 6.4],
+            ['query' => '12x20', 'page' => 'https://example.com/tables', 'clicks' => 0, 'impressions' => 3, 'ctr' => 0.0, 'position' => 1.0],
+        ],
+    ]);
+    $session = ['google_search_console_token' => Crypt::encryptString(json_encode($token))];
+
+    $this->withSession($session)
+        ->get('/search-console?site=sc-domain%3Aexample.com&range=28')
+        ->assertOk()
+        ->assertSeeText('office chairs')
+        ->assertDontSeeText('12x20')
+        ->assertSeeText('1 hidden with fewer than 10 impressions');
+
+    $this->withSession($session)
+        ->get('/search-console?site=sc-domain%3Aexample.com&range=28&min_impressions=0')
+        ->assertOk()
+        ->assertSeeTextInOrder(['12x20', 'office chairs'])
+        ->assertSeeText('Showing 2 of 2');
+});
+
+it('explains instead of graphing rank 0 when Google never showed the page for the keyword', function () {
+    configuredGoogleSearchConsole();
+    $this->travelTo(Carbon::parse('2026-11-16 12:00:00'));
+
+    $token = validSearchConsoleToken();
+    $searchConsoleService = $this->mock(GoogleSearchConsoleService::class);
+    $searchConsoleService->shouldReceive('isConfigured')->andReturn(true);
+    $searchConsoleService->shouldReceive('listSites')->andReturn([
+        'token' => $token,
+        'sites' => [['site_url' => 'sc-domain:example.com', 'permission_level' => 'siteOwner']],
+    ]);
+    $searchConsoleService->shouldReceive('searchAnalytics')->once()->andReturn([
+        'token' => $token,
+        'summary' => ['clicks' => 0, 'impressions' => 0, 'ctr' => 0, 'position' => 0],
+        'rows' => [],
+        'trend' => [
+            ['date' => '2026-11-14', 'clicks' => 0.0, 'impressions' => 0.0, 'ctr' => 0.0, 'position' => 0.0],
+            ['date' => '2026-11-15', 'clicks' => 0.0, 'impressions' => 0.0, 'ctr' => 0.0, 'position' => 0.0],
+        ],
+    ]);
+
+    $this->withSession(['google_search_console_token' => Crypt::encryptString(json_encode($token))])
+        ->get('/search-console?site=sc-domain%3Aexample.com&range=7&query=furniture&page='.urlencode('https://example.com/'))
+        ->assertOk()
+        ->assertSeeText('No daily ranking data for this page and keyword')
+        ->assertSeeText('Google did not show https://example.com/ for "furniture" in this period')
+        ->assertDontSee('data-trend-hover=', false)
+        ->assertSee('href="'.e(route('search-console.index', ['site' => 'sc-domain:example.com', 'range' => '7', 'min_impressions' => '10'])).'"', false);
 });
 
 it('renders a daily average-position graph for the exact query and page', function () {
