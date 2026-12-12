@@ -227,20 +227,38 @@ async function inspectPage(page) {
             });
             return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
         };
+        // Text drawn over a photo, video or gradient has no single background colour, so its contrast
+        // cannot be measured from CSS colours. Those items are skipped instead of reported as ratio ~1.
+        const mediaRects = [...document.querySelectorAll('img,video,picture,canvas,iframe,svg')]
+            .filter(visible)
+            .map((media) => ({ media, rect: media.getBoundingClientRect() }))
+            .filter(({ rect }) => rect.width * rect.height >= 10000);
+        /** Media under the text's centre that is not hidden behind the solid layer the text sits on. */
+        const sitsOnMedia = (element, backgroundLayer) => {
+            const rect = element.getBoundingClientRect();
+            const x = rect.left + rect.width / 2;
+            const y = rect.top + rect.height / 2;
+            return mediaRects.some(({ media, rect: area }) => !element.contains(media)
+                && (!backgroundLayer || backgroundLayer.contains(media))
+                && x >= area.left && x <= area.right && y >= area.top && y <= area.bottom);
+        };
+        /** The nearest solid background colour and the element that paints it; colour is null over an image or gradient. */
+        const solidBackground = (element) => {
+            for (let parent = element; parent && parent !== document.documentElement; parent = parent.parentElement) {
+                const parentStyle = getComputedStyle(parent);
+                if (parentStyle.backgroundImage && parentStyle.backgroundImage !== 'none') return { color: null, layer: parent };
+                const candidate = parentStyle.backgroundColor;
+                if (candidate !== 'rgba(0, 0, 0, 0)' && candidate !== 'transparent') return { color: candidate, layer: parent };
+            }
+            return { color: 'rgb(255, 255, 255)', layer: null };
+        };
         const contrastIssues = [];
         for (const element of [...document.querySelectorAll('h1,h2,h3,p,a,button,label,li')].filter(visible).slice(0, 250)) {
             const style = getComputedStyle(element);
             if (Number.parseFloat(style.fontSize) < 12 || style.opacity === '0') continue;
-            let parent = element;
-            let background = 'rgb(255, 255, 255)';
-            while (parent && parent !== document.documentElement) {
-                const candidate = getComputedStyle(parent).backgroundColor;
-                if (candidate !== 'rgba(0, 0, 0, 0)' && candidate !== 'transparent') {
-                    background = candidate;
-                    break;
-                }
-                parent = parent.parentElement;
-            }
+            if (!shortText(element.innerText)) continue;
+            const { color: background, layer } = solidBackground(element);
+            if (background === null || sitsOnMedia(element, layer)) continue;
             const foregroundLuminance = luminance(style.color);
             const backgroundLuminance = luminance(background);
             if (foregroundLuminance === null || backgroundLuminance === null) continue;
