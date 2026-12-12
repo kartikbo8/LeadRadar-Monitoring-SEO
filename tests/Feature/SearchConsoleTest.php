@@ -144,7 +144,7 @@ it('shows authorized query, ranking page, and performance metrics for a selected
         ]);
     $searchConsoleService->shouldReceive('searchAnalytics')
         ->once()
-        ->with($token, 'sc-domain:example.com', '2026-10-17', '2026-11-13', null, null)
+        ->with($token, 'sc-domain:example.com', '2026-10-19', '2026-11-15', null, null)
         ->andReturn([
             'token' => $token,
             'summary' => [
@@ -195,7 +195,7 @@ it('renders a daily average-position graph for the exact query and page', functi
         ]);
     $searchConsoleService->shouldReceive('searchAnalytics')
         ->once()
-        ->with($token, 'sc-domain:example.com', '2026-11-07', '2026-11-13', 'office chairs', 'https://example.com/chairs')
+        ->with($token, 'sc-domain:example.com', '2026-11-09', '2026-11-15', 'office chairs', 'https://example.com/chairs')
         ->andReturn([
             'token' => $token,
             'summary' => [
@@ -248,7 +248,7 @@ it('graphs the whole website over a longer chosen period', function () {
         ]);
     $searchConsoleService->shouldReceive('searchAnalytics')
         ->once()
-        ->with($token, 'sc-domain:example.com', '2025-11-14', '2026-11-13', null, null)
+        ->with($token, 'sc-domain:example.com', '2025-11-16', '2026-11-15', null, null)
         ->andReturn([
             'token' => $token,
             'summary' => ['clicks' => 40, 'impressions' => 900, 'ctr' => 0.044, 'position' => 11.2],
@@ -292,7 +292,7 @@ it('shows an honest empty state when Search Console has no daily ranking data', 
         ]);
     $searchConsoleService->shouldReceive('searchAnalytics')
         ->once()
-        ->with($token, 'sc-domain:example.com', '2026-11-07', '2026-11-13', 'office chairs', 'https://example.com/chairs')
+        ->with($token, 'sc-domain:example.com', '2026-11-09', '2026-11-15', 'office chairs', 'https://example.com/chairs')
         ->andReturn([
             'token' => $token,
             'summary' => ['clicks' => 0, 'impressions' => 0, 'ctr' => 0, 'position' => 0],
@@ -385,7 +385,8 @@ it('loads Search Console query and page data from the Google API', function () {
 
     Http::assertSent(fn (Request $request): bool => $request->hasHeader('Authorization', 'Bearer access-token')
         && ($request->data()['dimensions'] ?? null) === ['query', 'page']
-        && $request->data()['rowLimit'] === 250);
+        && $request->data()['rowLimit'] === 250
+        && $request->data()['dataState'] === 'all');
     Http::assertSent(fn (Request $request): bool => ($request->data()['dimensions'] ?? null) === ['date']
         && ! isset($request->data()['dimensionFilterGroups']));
     Http::assertSentCount(3);

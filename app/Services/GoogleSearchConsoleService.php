@@ -109,6 +109,8 @@ class GoogleSearchConsoleService
             'startDate' => $startDate,
             'endDate' => $endDate,
             'type' => 'web',
+            // Include the last few days, which Google marks as fresh (still being finalized).
+            'dataState' => 'all',
         ];
 
         if ($selectedQuery !== null && $selectedPage !== null) {

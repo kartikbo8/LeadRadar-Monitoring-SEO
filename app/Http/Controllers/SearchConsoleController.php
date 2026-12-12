@@ -82,7 +82,8 @@ class SearchConsoleController extends Controller
 
                     $selectedSite = $validated['site'];
                     $range = $validated['range'];
-                    $endDate = now()->subDays(3);
+                    // Search Console days are in Pacific time; fresh data reaches yesterday there.
+                    $endDate = now('America/Los_Angeles')->subDay();
                     $startDate = $endDate->copy()->subDays((int) $range - 1);
                     $report = $searchConsoleService->searchAnalytics(
                         $token,

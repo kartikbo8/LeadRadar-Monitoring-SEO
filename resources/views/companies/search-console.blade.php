@@ -314,7 +314,7 @@
                         @endif
 
                         <div class="border-t border-slate-100 px-5 py-3 text-xs leading-5 text-slate-500 sm:px-6">
-                            Google data can be delayed by a few days. This report is for the latest available dates within the selected range and is limited to 250 query/page combinations.
+                            Includes data up to yesterday (Google's time). The last 2–3 days are fresh data that Google is still finalizing, so they can change slightly. This report is limited to 250 query/page combinations.
                         </div>
                     </section>
                 @endif
