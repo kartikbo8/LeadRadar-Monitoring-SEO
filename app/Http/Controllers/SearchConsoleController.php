@@ -34,6 +34,31 @@ class SearchConsoleController extends Controller
         '480' => 'Last 16 months',
     ];
 
+    /**
+     * Query table filters: minimum impressions => label. Queries seen only a handful of times
+     * often show a top rank with no real search volume, so they are hidden by default.
+     */
+    public const MIN_IMPRESSIONS = [
+        '0' => 'All',
+        '10' => '10+',
+        '50' => '50+',
+        '100' => '100+',
+    ];
+
+    public const DEFAULT_MIN_IMPRESSIONS = '10';
+
+    /**
+     * Query table groups by rounded Google rank: highest rank in the group => label and advice.
+     *
+     * @var array<int, array{label: string, hint: string}>
+     */
+    private const RANK_GROUPS = [
+        10 => ['label' => 'Rank 1–10 · Google page 1', 'hint' => 'On the first page. Most clicks come from here: keep these pages up to date.'],
+        20 => ['label' => 'Rank 11–20 · Google page 2', 'hint' => 'Close to page 1. The quickest wins: improve the content, title and internal links of these pages.'],
+        30 => ['label' => 'Rank 21–30 · Google page 3', 'hint' => 'Google sees these as relevant, but they need clearly stronger pages to reach page 1.'],
+        PHP_INT_MAX => ['label' => 'Rank 31+ · page 4 and beyond', 'hint' => 'Rarely seen by searchers. Only worth work if the keyword matters to your business.'],
+    ];
+
     /** Plot area inside the 800x220 chart view box. */
     private const CHART_LEFT = 56;
 
@@ -52,8 +77,11 @@ class SearchConsoleController extends Controller
         $selectedQuery = $rankingTarget['query'] ?? '';
         $selectedPage = $rankingTarget['page'] ?? '';
         $range = '28';
+        $minImpressions = self::DEFAULT_MIN_IMPRESSIONS;
         $summary = null;
         $rows = [];
+        $allRowCount = 0;
+        $rankGroups = [];
         $trend = [];
         $trendCharts = null;
         $trendHover = [];
@@ -78,11 +106,14 @@ class SearchConsoleController extends Controller
                     $validated = $request->validate([
                         'site' => ['required', 'string', Rule::in(array_column($sites, 'site_url'))],
                         'range' => ['required', Rule::in(array_map('strval', array_keys(self::RANGES)))],
+                        'min_impressions' => ['nullable', Rule::in(array_map('strval', array_keys(self::MIN_IMPRESSIONS)))],
                     ]);
 
                     $selectedSite = $validated['site'];
                     $range = $validated['range'];
-                    $endDate = now()->subDays(3);
+                    $minImpressions = $validated['min_impressions'] ?? self::DEFAULT_MIN_IMPRESSIONS;
+                    // Search Console days are in Pacific time; fresh data reaches yesterday there.
+                    $endDate = now('America/Los_Angeles')->subDay();
                     $startDate = $endDate->copy()->subDays((int) $range - 1);
                     $report = $searchConsoleService->searchAnalytics(
                         $token,
@@ -95,8 +126,17 @@ class SearchConsoleController extends Controller
 
                     $this->storeToken($request, $report['token']);
                     $summary = $report['summary'];
-                    $rows = $report['rows'];
-                    $trend = $report['trend'] ?? [];
+                    $allRowCount = count($report['rows']);
+                    $rows = $this->sortedByRank(array_values(array_filter(
+                        $report['rows'],
+                        fn (array $row): bool => $row['impressions'] >= (int) $minImpressions,
+                    )));
+                    $rankGroups = $this->rankGroups($rows);
+                    // A day without impressions has no ranking; Google reports its position as 0.
+                    $trend = array_values(array_filter(
+                        $report['trend'] ?? [],
+                        fn (array $day): bool => $day['impressions'] > 0,
+                    ));
                     $trendCharts = [
                         'position' => $this->trendChart($trend, 'position'),
                         'clicks' => $this->trendChart($trend, 'clicks'),
@@ -117,8 +157,11 @@ class SearchConsoleController extends Controller
             'selectedPage',
             'rankingTarget',
             'range',
+            'minImpressions',
             'summary',
             'rows',
+            'allRowCount',
+            'rankGroups',
             'trend',
             'trendCharts',
             'trendHover',
@@ -302,6 +345,48 @@ class SearchConsoleController extends Controller
         }
 
         return $hoverPoints;
+    }
+
+    /**
+     * Split rank-sorted rows into Google page groups (1–10, 11–20, 21–30, 31+), keeping empty groups
+     * so the page can show a zero count for them.
+     *
+     * @param  list<array{query: string, page: string, clicks: float, impressions: float, ctr: float, position: float}>  $rows
+     * @return list<array{key: string, label: string, hint: string, rows: list<array{query: string, page: string, clicks: float, impressions: float, ctr: float, position: float}>}>
+     */
+    private function rankGroups(array $rows): array
+    {
+        $groups = [];
+        $lowestRank = 1;
+
+        foreach (self::RANK_GROUPS as $highestRank => $group) {
+            $groups[] = $group + [
+                'key' => $highestRank === PHP_INT_MAX ? "rank-{$lowestRank}-plus" : "rank-{$lowestRank}-{$highestRank}",
+                'rows' => array_values(array_filter($rows, function (array $row) use ($lowestRank, $highestRank): bool {
+                    $rank = max(1, (int) round($row['position']));
+
+                    return $rank >= $lowestRank && $rank <= $highestRank;
+                })),
+            ];
+            $lowestRank = $highestRank + 1;
+        }
+
+        return $groups;
+    }
+
+    /**
+     * Order query/page rows the way they rank on Google: best average position first,
+     * and among equal positions the one seen most often first.
+     *
+     * @param  list<array{query: string, page: string, clicks: float, impressions: float, ctr: float, position: float}>  $rows
+     * @return list<array{query: string, page: string, clicks: float, impressions: float, ctr: float, position: float}>
+     */
+    private function sortedByRank(array $rows): array
+    {
+        usort($rows, fn (array $first, array $second): int => [$first['position'], $second['impressions']]
+            <=> [$second['position'], $first['impressions']]);
+
+        return $rows;
     }
 
     /**
