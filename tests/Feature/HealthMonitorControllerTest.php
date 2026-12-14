@@ -500,3 +500,23 @@ it('shows a friendly error when the homepage cannot be fetched for meta verifica
 
     expect($site->fresh()->verified_at)->toBeNull();
 });
+
+it('shows scan times in the display timezone instead of UTC', function () {
+    config(['app.display_timezone' => 'Asia/Kolkata']);
+    $user = User::factory()->create();
+    $site = $user->monitoredSites()->create([
+        'website_url' => 'https://example.test/',
+        'host' => 'example.test',
+        'verification_token' => 'verification-token',
+        'verified_at' => now(),
+        'is_active' => true,
+        'last_scanned_at' => '2026-12-14 06:40:00',
+    ]);
+    $site->runs()->create(['status' => 'completed', 'scanned_at' => '2026-12-14 06:40:00']);
+
+    $this->actingAs($user)
+        ->get(route('health-monitor.index'))
+        ->assertOk()
+        ->assertSee('Last scan: Dec 14, 2026 12:10 PM IST')
+        ->assertDontSee('6:40 AM');
+});

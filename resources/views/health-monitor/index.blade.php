@@ -80,7 +80,7 @@
                             </div>
                             <a href="{{ $site->website_url }}" target="_blank" rel="noopener noreferrer" class="mt-1 inline-block break-all text-sm text-indigo-700 hover:underline">{{ $site->website_url }}</a>
                             @if($site->last_scanned_at)
-                                <p class="mt-2 text-xs text-slate-500">Last scan: {{ $site->last_scanned_at->format('M j, Y g:i A') }}</p>
+                                <p class="mt-2 text-xs text-slate-500">Last scan: {{ $site->last_scanned_at->timezone(config('app.display_timezone'))->format('M j, Y g:i A T') }}</p>
                             @endif
 
                             @php($editingThisSite = (int) old('edit_site_id') === $site->id)
@@ -191,7 +191,7 @@
                         @forelse($site->runs as $run)
                             @php($hasReport = $run->status === 'completed' && ($run->results['report']['version'] ?? 0) >= 2)
                             <details class="group/run mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4" @if($loop->first) open @endif>
-                                <summary class="flex cursor-pointer list-none flex-col gap-2 sm:flex-row sm:items-start sm:justify-between [&::-webkit-details-marker]:hidden" aria-label="Health check from {{ $run->created_at->format('M j, Y g:i A') }}">
+                                <summary class="flex cursor-pointer list-none flex-col gap-2 sm:flex-row sm:items-start sm:justify-between [&::-webkit-details-marker]:hidden" aria-label="Health check from {{ $run->created_at->timezone(config('app.display_timezone'))->format('M j, Y g:i A T') }}">
                                     <div>
                                         <div class="flex flex-wrap items-center gap-2">
                                             <span class="text-slate-400 transition group-open/run:rotate-90" aria-hidden="true">▸</span>
@@ -203,7 +203,7 @@
                                                 <span class="text-xs text-slate-500">Scheduled for {{ $run->scheduled_for->format('M j, Y') }}</span>
                                             @endif
                                         </div>
-                                        <p class="mt-1 pl-5 text-xs text-slate-500">{{ $run->scanned_at?->format('M j, Y g:i A') ?? $run->created_at->format('M j, Y g:i A') }}</p>
+                                        <p class="mt-1 pl-5 text-xs text-slate-500">{{ $run->scanned_at?->timezone(config('app.display_timezone'))->format('M j, Y g:i A T') ?? $run->created_at->timezone(config('app.display_timezone'))->format('M j, Y g:i A T') }}</p>
                                     </div>
                                     @if($hasReport)
                                         @php($runSummary = $run->results['report']['summary'])

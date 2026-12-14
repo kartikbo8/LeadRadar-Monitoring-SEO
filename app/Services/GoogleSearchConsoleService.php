@@ -16,6 +16,9 @@ class GoogleSearchConsoleService
 
     private const SCOPE = 'https://www.googleapis.com/auth/webmasters.readonly';
 
+    /** The most rows the Search Analytics API returns for one request. */
+    private const MAX_ROWS = 25000;
+
     public function isConfigured(): bool
     {
         return filled(config('services.google.client_id'))
@@ -90,6 +93,7 @@ class GoogleSearchConsoleService
      *     token: array<string, mixed>,
      *     summary: array{clicks: float, impressions: float, ctr: float, position: float},
      *     rows: list<array{query: string, page: string, clicks: float, impressions: float, ctr: float, position: float}>,
+     *     queries: list<array{query: string, clicks: float, impressions: float, ctr: float, position: float}>,
      *     trend: list<array{date: string, clicks: float, impressions: float, ctr: float, position: float}>
      * }
      */
@@ -132,11 +136,20 @@ class GoogleSearchConsoleService
         [$token, $detailPayload] = $this->request(
             $token,
             self::API_BASE_URL.'/sites/'.rawurlencode($siteUrl).'/searchAnalytics/query',
-            $baseQuery + ['dimensions' => ['query', 'page'], 'rowLimit' => 250],
+            $baseQuery + ['dimensions' => ['query', 'page'], 'rowLimit' => self::MAX_ROWS],
+        );
+
+        // Grouped by query alone, as in the Queries tab of Search Console: one position per
+        // keyword across all of the site's pages, which differs from the per-page positions above.
+        [$token, $queryPayload] = $this->request(
+            $token,
+            self::API_BASE_URL.'/sites/'.rawurlencode($siteUrl).'/searchAnalytics/query',
+            $baseQuery + ['dimensions' => ['query'], 'rowLimit' => self::MAX_ROWS],
         );
 
         $summaryRow = is_array($summaryPayload['rows'][0] ?? null) ? $summaryPayload['rows'][0] : [];
         $rows = [];
+        $queries = [];
         $trend = [];
 
         foreach (($detailPayload['rows'] ?? []) as $row) {
@@ -151,14 +164,17 @@ class GoogleSearchConsoleService
                 continue;
             }
 
-            $rows[] = [
-                'query' => $rowQuery,
-                'page' => $rowPage,
-                'clicks' => $this->numericMetric($row, 'clicks'),
-                'impressions' => $this->numericMetric($row, 'impressions'),
-                'ctr' => $this->numericMetric($row, 'ctr'),
-                'position' => $this->numericMetric($row, 'position'),
-            ];
+            $rows[] = ['query' => $rowQuery, 'page' => $rowPage] + $this->metrics($row);
+        }
+
+        foreach (($queryPayload['rows'] ?? []) as $row) {
+            $rowQuery = is_array($row) && is_array($row['keys'] ?? null) ? ($row['keys'][0] ?? null) : null;
+
+            if (! is_string($rowQuery)) {
+                continue;
+            }
+
+            $queries[] = ['query' => $rowQuery] + $this->metrics($row);
         }
 
         [$token, $trendPayload] = $this->request(
@@ -194,7 +210,22 @@ class GoogleSearchConsoleService
                 'position' => $this->numericMetric($summaryRow, 'position'),
             ],
             'rows' => $rows,
+            'queries' => $queries,
             'trend' => $trend,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @return array{clicks: float, impressions: float, ctr: float, position: float}
+     */
+    private function metrics(array $row): array
+    {
+        return [
+            'clicks' => $this->numericMetric($row, 'clicks'),
+            'impressions' => $this->numericMetric($row, 'impressions'),
+            'ctr' => $this->numericMetric($row, 'ctr'),
+            'position' => $this->numericMetric($row, 'position'),
         ];
     }
 

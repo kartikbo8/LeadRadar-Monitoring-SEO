@@ -3,12 +3,15 @@
 namespace App\Http\Controllers;
 
 use App\Exceptions\SearchConsoleException;
+use App\Exceptions\WebsiteAuditException;
 use App\Services\GoogleSearchConsoleService;
+use App\Services\WebsiteAuditService;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -59,6 +62,11 @@ class SearchConsoleController extends Controller
         PHP_INT_MAX => ['label' => 'Rank 31+ · page 4 and beyond', 'hint' => 'Rarely seen by searchers. Only worth work if the keyword matters to your business.'],
     ];
 
+    /** How long the SEO keywords read from a website are reused before it is crawled again. */
+    private const SEO_KEYWORD_CACHE_SECONDS = 3600;
+
+    private const SEO_KEYWORD_SCAN_TIME_LIMIT_SECONDS = 90;
+
     /** Plot area inside the 800x220 chart view box. */
     private const CHART_LEFT = 56;
 
@@ -68,7 +76,7 @@ class SearchConsoleController extends Controller
 
     private const CHART_BOTTOM = 155;
 
-    public function index(Request $request, GoogleSearchConsoleService $searchConsoleService): View
+    public function index(Request $request, GoogleSearchConsoleService $searchConsoleService, WebsiteAuditService $websiteAuditService): View
     {
         $rankingTarget = $this->validatedRankingTarget($request);
         $configured = $searchConsoleService->isConfigured();
@@ -82,6 +90,9 @@ class SearchConsoleController extends Controller
         $rows = [];
         $allRowCount = 0;
         $rankGroups = [];
+        $seoKeywords = null;
+        $seoKeywordPagesScanned = 0;
+        $seoKeywordError = null;
         $trend = [];
         $trendCharts = null;
         $trendHover = [];
@@ -126,12 +137,33 @@ class SearchConsoleController extends Controller
 
                     $this->storeToken($request, $report['token']);
                     $summary = $report['summary'];
-                    $allRowCount = count($report['rows']);
+                    $keywordRows = $this->keywordRows($report['queries'], $report['rows']);
+                    $allRowCount = count($keywordRows);
                     $rows = $this->sortedByRank(array_values(array_filter(
-                        $report['rows'],
+                        $keywordRows,
                         fn (array $row): bool => $row['impressions'] >= (int) $minImpressions,
                     )));
                     $rankGroups = $this->rankGroups($rows);
+
+                    // The website is read only on request, as it crawls up to 30 pages; the result is then reused.
+                    if ($selectedQuery === '') {
+                        $seoKeywordCacheKey = 'seo-meta-keywords:v1:'.sha1($this->websiteForProperty($selectedSite, $report['rows']));
+
+                        if ($request->boolean('seo_keywords') || Cache::has($seoKeywordCacheKey)) {
+                            try {
+                                set_time_limit(self::SEO_KEYWORD_SCAN_TIME_LIMIT_SECONDS);
+                                $keywordPages = Cache::remember(
+                                    $seoKeywordCacheKey,
+                                    self::SEO_KEYWORD_CACHE_SECONDS,
+                                    fn (): array => $this->metaKeywordPages($websiteAuditService->audit($this->websiteForProperty($selectedSite, $report['rows']))),
+                                );
+                                $seoKeywordPagesScanned = $keywordPages['pages_scanned'];
+                                $seoKeywords = $this->seoKeywordReport($keywordPages['keywords'], $report['queries']);
+                            } catch (WebsiteAuditException $exception) {
+                                $seoKeywordError = $exception->getMessage();
+                            }
+                        }
+                    }
                     // A day without impressions has no ranking; Google reports its position as 0.
                     $trend = array_values(array_filter(
                         $report['trend'] ?? [],
@@ -162,6 +194,9 @@ class SearchConsoleController extends Controller
             'rows',
             'allRowCount',
             'rankGroups',
+            'seoKeywords',
+            'seoKeywordPagesScanned',
+            'seoKeywordError',
             'trend',
             'trendCharts',
             'trendHover',
@@ -249,6 +284,117 @@ class SearchConsoleController extends Controller
         return redirect()
             ->route('search-console.index')
             ->with('status', 'Google Search Console has been disconnected.');
+    }
+
+    /**
+     * The website address to read SEO keywords from. A URL-prefix property is the address itself;
+     * a domain property (sc-domain:example.com) uses the host Google shows most often for it.
+     *
+     * @param  list<array{query: string, page: string, clicks: float, impressions: float, ctr: float, position: float}>  $pageRows
+     */
+    private function websiteForProperty(string $siteUrl, array $pageRows): string
+    {
+        if (! str_starts_with($siteUrl, 'sc-domain:')) {
+            return $siteUrl;
+        }
+
+        $domain = substr($siteUrl, strlen('sc-domain:'));
+        $hostImpressions = [];
+
+        foreach ($pageRows as $row) {
+            $host = parse_url($row['page'], PHP_URL_HOST);
+
+            if (is_string($host) && ($host === $domain || str_ends_with($host, '.'.$domain))) {
+                $hostImpressions[$host] = ($hostImpressions[$host] ?? 0) + $row['impressions'];
+            }
+        }
+
+        arsort($hostImpressions);
+
+        return 'https://'.(array_key_first($hostImpressions) ?? $domain).'/';
+    }
+
+    /**
+     * Groups the keywords in the meta keywords tags of a scanned website by keyword.
+     *
+     * @param  array{pages_scanned: int, pages: list<array{url: string, title: string, meta_keywords?: list<string>}>}  $audit
+     * @return array{pages_scanned: int, keywords: array<string, list<array{url: string, title: string}>>}
+     */
+    private function metaKeywordPages(array $audit): array
+    {
+        $keywords = [];
+
+        foreach ($audit['pages'] as $page) {
+            foreach ($page['meta_keywords'] ?? [] as $keyword) {
+                $keywords[$keyword][] = ['url' => $page['url'], 'title' => $page['title']];
+            }
+        }
+
+        return ['pages_scanned' => $audit['pages_scanned'], 'keywords' => $keywords];
+    }
+
+    /**
+     * Matches each SEO keyword against the searches Google reports for the site. A search
+     * matches when it contains every word of the keyword, as a word or the start of one
+     * ("table" matches "conference tables"), so all the ways people search for it are counted.
+     *
+     * @param  array<string, list<array{url: string, title: string}>>  $keywordPages
+     * @param  list<array{query: string, clicks: float, impressions: float, ctr: float, position: float}>  $queries
+     * @return list<array{
+     *     keyword: string,
+     *     pages: list<array{url: string, title: string}>,
+     *     exact: array{query: string, clicks: float, impressions: float, ctr: float, position: float}|null,
+     *     impressions: int,
+     *     clicks: int,
+     *     best_position: float|null,
+     *     matches: list<array{query: string, clicks: float, impressions: float, ctr: float, position: float}>
+     * }>
+     */
+    private function seoKeywordReport(array $keywordPages, array $queries): array
+    {
+        $report = [];
+
+        foreach ($keywordPages as $keyword => $pages) {
+            $keyword = (string) $keyword;
+            $patterns = array_map(
+                static fn (string $word): string => '/(?<![\p{L}\p{N}])'.preg_quote($word, '/').'/u',
+                explode(' ', $keyword),
+            );
+            $matches = array_values(array_filter($queries, static function (array $query) use ($patterns): bool {
+                $searchText = mb_strtolower($query['query']);
+
+                foreach ($patterns as $pattern) {
+                    if (preg_match($pattern, $searchText) !== 1) {
+                        return false;
+                    }
+                }
+
+                return true;
+            }));
+
+            usort($matches, static fn (array $first, array $second): int => ($second['impressions'] <=> $first['impressions'])
+                ?: ($first['position'] <=> $second['position']));
+
+            $exactMatches = array_values(array_filter(
+                $matches,
+                static fn (array $query): bool => mb_strtolower($query['query']) === $keyword,
+            ));
+
+            $report[] = [
+                'keyword' => $keyword,
+                'pages' => $pages,
+                'exact' => $exactMatches[0] ?? null,
+                'impressions' => (int) array_sum(array_column($matches, 'impressions')),
+                'clicks' => (int) array_sum(array_column($matches, 'clicks')),
+                'best_position' => $matches === [] ? null : (float) min(array_column($matches, 'position')),
+                'matches' => $matches,
+            ];
+        }
+
+        usort($report, static fn (array $first, array $second): int => ($second['impressions'] <=> $first['impressions'])
+            ?: strcmp($first['keyword'], $second['keyword']));
+
+        return $report;
     }
 
     /**
@@ -348,11 +494,39 @@ class SearchConsoleController extends Controller
     }
 
     /**
+     * One row per keyword with the position Google reports for the keyword as a whole, as the
+     * Queries tab of Search Console does, plus the page shown most often for it.
+     *
+     * @param  list<array{query: string, clicks: float, impressions: float, ctr: float, position: float}>  $queries
+     * @param  list<array{query: string, page: string, clicks: float, impressions: float, ctr: float, position: float}>  $pageRows
+     * @return list<array{query: string, page: string, other_pages: int, clicks: float, impressions: float, ctr: float, position: float}>
+     */
+    private function keywordRows(array $queries, array $pageRows): array
+    {
+        $pagesByQuery = [];
+
+        foreach ($pageRows as $pageRow) {
+            $pagesByQuery[$pageRow['query']][] = $pageRow;
+        }
+
+        return array_map(function (array $query) use ($pagesByQuery): array {
+            $pages = $pagesByQuery[$query['query']] ?? [];
+            usort($pages, fn (array $first, array $second): int => $second['impressions'] <=> $first['impressions']);
+
+            return [
+                'query' => $query['query'],
+                'page' => $pages[0]['page'] ?? '',
+                'other_pages' => max(0, count($pages) - 1),
+            ] + $query;
+        }, $queries);
+    }
+
+    /**
      * Split rank-sorted rows into Google page groups (1–10, 11–20, 21–30, 31+), keeping empty groups
      * so the page can show a zero count for them.
      *
-     * @param  list<array{query: string, page: string, clicks: float, impressions: float, ctr: float, position: float}>  $rows
-     * @return list<array{key: string, label: string, hint: string, rows: list<array{query: string, page: string, clicks: float, impressions: float, ctr: float, position: float}>}>
+     * @param  list<array{query: string, page: string, other_pages: int, clicks: float, impressions: float, ctr: float, position: float}>  $rows
+     * @return list<array{key: string, label: string, hint: string, clicks: int, rows: list<array{query: string, page: string, other_pages: int, clicks: float, impressions: float, ctr: float, position: float}>}>
      */
     private function rankGroups(array $rows): array
     {
@@ -360,13 +534,15 @@ class SearchConsoleController extends Controller
         $lowestRank = 1;
 
         foreach (self::RANK_GROUPS as $highestRank => $group) {
+            $groupRows = array_values(array_filter($rows, function (array $row) use ($lowestRank, $highestRank): bool {
+                $rank = max(1, (int) round($row['position']));
+
+                return $rank >= $lowestRank && $rank <= $highestRank;
+            }));
             $groups[] = $group + [
                 'key' => $highestRank === PHP_INT_MAX ? "rank-{$lowestRank}-plus" : "rank-{$lowestRank}-{$highestRank}",
-                'rows' => array_values(array_filter($rows, function (array $row) use ($lowestRank, $highestRank): bool {
-                    $rank = max(1, (int) round($row['position']));
-
-                    return $rank >= $lowestRank && $rank <= $highestRank;
-                })),
+                'clicks' => (int) array_sum(array_column($groupRows, 'clicks')),
+                'rows' => $groupRows,
             ];
             $lowestRank = $highestRank + 1;
         }
@@ -378,8 +554,8 @@ class SearchConsoleController extends Controller
      * Order query/page rows the way they rank on Google: best average position first,
      * and among equal positions the one seen most often first.
      *
-     * @param  list<array{query: string, page: string, clicks: float, impressions: float, ctr: float, position: float}>  $rows
-     * @return list<array{query: string, page: string, clicks: float, impressions: float, ctr: float, position: float}>
+     * @param  list<array{query: string, page: string, other_pages: int, clicks: float, impressions: float, ctr: float, position: float}>  $rows
+     * @return list<array{query: string, page: string, other_pages: int, clicks: float, impressions: float, ctr: float, position: float}>
      */
     private function sortedByRank(array $rows): array
     {

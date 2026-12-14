@@ -18,11 +18,11 @@ Route::get('/scans/{scan}', [ScanToolController::class, 'show'])
     ->name('scan-tools.show');
 
 Route::get('/companies', [CompanyController::class, 'index'])
-    ->middleware('throttle:10,1')
+    ->middleware('throttle:company-scan')
     ->name('companies.index');
 
 Route::get('/competitors', [CompetitorController::class, 'index'])
-    ->middleware('throttle:5,1')
+    ->middleware('throttle:competitor-scan')
     ->name('competitors.index');
 
 Route::get('/competitors/export', [CompetitorController::class, 'export'])

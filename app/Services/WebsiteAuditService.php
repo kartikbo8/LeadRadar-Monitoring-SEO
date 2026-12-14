@@ -15,6 +15,10 @@ class WebsiteAuditService
 {
     public const MAX_PAGES = 30;
 
+    private const MAX_META_KEYWORDS_PER_PAGE = 50;
+
+    private const MAX_META_KEYWORD_LENGTH = 100;
+
     /** Health checks crawl deeper so every page can be checked for responsiveness. */
     public const MAX_HEALTH_CHECK_PAGES = 25;
 
@@ -64,7 +68,7 @@ class WebsiteAuditService
      *     keywords: list<array{term: string, occurrences: int, pages: int, page_details: list<array{index: int, url: string, title: string, occurrences: int}>}>,
      *     term_occurrences: array<string, int>,
      *     term_pages: array<string, int>,
-     *     pages: list<array{url: string, title: string, has_title: bool, description: string, canonical: string|null, robots: string, x_robots_tag: string, headings: list<string>, heading_details: list<array{level: string, text: string, id: string}>, h1_count: int, word_count: int, keywords: list<array{term: string, occurrences: int}>, mobile_viewport_configured: bool, missing_image_alt_count: int, broken_fragment_count: int}>,
+     *     pages: list<array{url: string, title: string, has_title: bool, description: string, meta_keywords: list<string>, canonical: string|null, robots: string, x_robots_tag: string, headings: list<string>, heading_details: list<array{level: string, text: string, id: string}>, h1_count: int, word_count: int, keywords: list<array{term: string, occurrences: int}>, mobile_viewport_configured: bool, missing_image_alt_count: int, broken_fragment_count: int}>,
      *     health_checks: array{
      *         enabled: bool,
      *         issues: list<array{code: string, severity: string, page: string, message: string}>,
@@ -557,6 +561,7 @@ class WebsiteAuditService
         $xpath = new DOMXPath($document);
         $title = trim($xpath->query('//title')->item(0)?->textContent ?? '');
         $description = '';
+        $metaKeywords = [];
         $canonical = null;
         $robots = '';
         $mobileViewportConfigured = false;
@@ -567,6 +572,10 @@ class WebsiteAuditService
 
             if ($metaName === 'description' && $description === '') {
                 $description = trim($meta->getAttribute('content'));
+            }
+
+            if ($metaName === 'keywords' && $metaKeywords === []) {
+                $metaKeywords = $this->parseMetaKeywords($meta->getAttribute('content'));
             }
 
             if (
@@ -683,6 +692,7 @@ class WebsiteAuditService
             'title' => $title !== '' ? $title : 'Untitled page',
             'has_title' => $title !== '',
             'description' => $description,
+            'meta_keywords' => $metaKeywords,
             'canonical' => $canonical,
             'robots' => $robots,
             'headings' => $headings,
@@ -699,6 +709,27 @@ class WebsiteAuditService
             'broken_fragment_count' => $brokenFragmentCount,
             'possible_defacement_text' => $possibleDefacementText,
         ] + $securitySignals];
+    }
+
+    /**
+     * Splits a meta keywords tag into unique lowercase keywords with single spaces, the form
+     * Google reports search queries in.
+     *
+     * @return list<string>
+     */
+    private function parseMetaKeywords(string $content): array
+    {
+        $keywords = [];
+
+        foreach (preg_split('/[,;،，、]+/u', html_entity_decode($content, ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?: [] as $keyword) {
+            $keyword = mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', $keyword)));
+
+            if ($keyword !== '' && mb_strlen($keyword) <= self::MAX_META_KEYWORD_LENGTH) {
+                $keywords[$keyword] = true;
+            }
+        }
+
+        return array_slice(array_keys($keywords), 0, self::MAX_META_KEYWORDS_PER_PAGE);
     }
 
     /**

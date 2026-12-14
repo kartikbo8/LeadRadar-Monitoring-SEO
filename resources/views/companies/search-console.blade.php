@@ -267,11 +267,98 @@
                         @endif
                     </section>
 
+                    <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="seo-keywords-heading">
+                        <div class="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-start sm:justify-between sm:px-6">
+                            <div>
+                                <h2 id="seo-keywords-heading" class="scroll-mt-20 text-lg font-semibold text-slate-950">Your website's SEO keywords</h2>
+                                <p class="mt-1 max-w-3xl text-sm leading-6 text-slate-500">The keywords written in your pages' meta keywords tag, and how each one does on Google: its rank, how many times Google showed your website for it, and every real search that contains it. The automatic searches Google found on its own are in the next table.</p>
+                            </div>
+                            @if(!$hasRankingTarget && $seoKeywords !== null)
+                                <span class="inline-flex w-fit shrink-0 items-center rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600">{{ number_format(count($seoKeywords)) }} {{ Str::plural('keyword', count($seoKeywords)) }} from {{ $seoKeywordPagesScanned }} {{ Str::plural('page', $seoKeywordPagesScanned) }}</span>
+                            @endif
+                        </div>
+
+                        @if($hasRankingTarget)
+                            <p class="px-5 py-6 text-sm leading-6 text-slate-600 sm:px-6">This report is limited to one keyword and page. <a href="{{ route('search-console.index', ['site' => $selectedSite, 'range' => $range, 'min_impressions' => $minImpressions]) }}#seo-keywords-heading" class="font-semibold text-indigo-700 hover:text-indigo-900">Show the whole website</a> to see your SEO keywords.</p>
+                        @elseif($seoKeywordError !== null)
+                            <div class="px-5 py-6 sm:px-6">
+                                <p role="alert" class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm leading-6 text-rose-800">Your website could not be read: {{ $seoKeywordError }}</p>
+                            </div>
+                        @elseif($seoKeywords === null)
+                            <div class="flex flex-col gap-3 px-5 py-6 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                                <p class="text-sm leading-6 text-slate-600">LeadRadar reads up to 30 pages of your website to find these keywords. It takes up to a minute the first time.</p>
+                                <a href="{{ route('search-console.index', ['site' => $selectedSite, 'range' => $range, 'min_impressions' => $minImpressions, 'seo_keywords' => 1]) }}#seo-keywords-heading" class="inline-flex shrink-0 items-center justify-center rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-200">Read SEO keywords from my website</a>
+                            </div>
+                        @elseif($seoKeywords === [])
+                            <p class="px-5 py-6 text-sm leading-6 text-slate-600 sm:px-6">None of the {{ $seoKeywordPagesScanned }} pages read has a meta keywords tag, so there are no SEO keywords to show. The searches Google found on its own are in the table below.</p>
+                        @else
+                            <div class="overflow-x-auto">
+                                <table class="w-full min-w-[900px] text-left text-sm">
+                                    <thead class="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                                        <tr>
+                                            <th scope="col" class="px-5 py-3 sm:px-6">SEO keyword</th>
+                                            <th scope="col" class="px-5 py-3">Google rank</th>
+                                            <th scope="col" class="px-5 py-3">Times shown</th>
+                                            <th scope="col" class="px-5 py-3">Clicks</th>
+                                            <th scope="col" class="px-5 py-3">Searches containing it</th>
+                                            <th scope="col" class="px-5 py-3 sm:px-6">Written on</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-slate-100">
+                                        @foreach($seoKeywords as $seoKeyword)
+                                            <tr class="align-top">
+                                                <td class="px-5 py-4 font-medium text-slate-900 sm:px-6">{{ $seoKeyword['keyword'] }}</td>
+                                                <td class="whitespace-nowrap px-5 py-4">
+                                                    @if($seoKeyword['exact'] !== null)
+                                                        @php($exactRank = max(1, (int) round($seoKeyword['exact']['position'])))
+                                                        <span class="inline-flex min-w-12 justify-center rounded-full px-2.5 py-1 text-sm font-bold {{ $exactRank <= 10 ? 'bg-emerald-100 text-emerald-800' : ($exactRank <= 20 ? 'bg-amber-100 text-amber-900' : 'bg-slate-200 text-slate-700') }}">#{{ $exactRank }}</span>
+                                                        <span class="mt-1 block text-xs text-slate-500">avg {{ number_format($seoKeyword['exact']['position'], 1) }}</span>
+                                                    @elseif($seoKeyword['best_position'] !== null)
+                                                        <span class="text-sm text-slate-700">Not for this exact search</span>
+                                                        <span class="mt-1 block text-xs text-slate-500">Best related: #{{ max(1, (int) round($seoKeyword['best_position'])) }}</span>
+                                                    @else
+                                                        <span class="inline-flex rounded-full bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700">Not seen on Google</span>
+                                                    @endif
+                                                </td>
+                                                <td class="whitespace-nowrap px-5 py-4 text-slate-700">{{ number_format($seoKeyword['impressions']) }}</td>
+                                                <td class="whitespace-nowrap px-5 py-4 text-slate-700">{{ number_format($seoKeyword['clicks']) }}</td>
+                                                <td class="px-5 py-4 text-slate-700">
+                                                    @if($seoKeyword['matches'] === [])
+                                                        <span class="text-xs text-slate-500">No searches in this period</span>
+                                                    @else
+                                                        <details>
+                                                            <summary class="cursor-pointer text-sm font-semibold text-indigo-700 hover:text-indigo-900">{{ number_format(count($seoKeyword['matches'])) }} {{ Str::plural('search', count($seoKeyword['matches'])) }}</summary>
+                                                            <ul class="mt-2 max-h-72 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200 text-xs">
+                                                                @foreach($seoKeyword['matches'] as $match)
+                                                                    <li class="flex items-start justify-between gap-3 px-3 py-2">
+                                                                        <span class="min-w-0 break-words text-slate-800">{{ $match['query'] }}</span>
+                                                                        <span class="shrink-0 whitespace-nowrap text-slate-500">#{{ max(1, (int) round($match['position'])) }} · {{ number_format($match['impressions']) }} shown · {{ number_format($match['clicks']) }} {{ Str::plural('click', (int) $match['clicks']) }}</span>
+                                                                    </li>
+                                                                @endforeach
+                                                            </ul>
+                                                        </details>
+                                                    @endif
+                                                </td>
+                                                <td class="max-w-xs px-5 py-4 text-xs leading-5 text-slate-600 sm:px-6">
+                                                    <span class="block truncate">{{ $seoKeyword['pages'][0]['url'] }}</span>
+                                                    @if(count($seoKeyword['pages']) > 1)
+                                                        <span class="mt-0.5 block text-slate-400">+{{ count($seoKeyword['pages']) - 1 }} more {{ Str::plural('page', count($seoKeyword['pages']) - 1) }}</span>
+                                                    @endif
+                                                </td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                            <p class="border-t border-slate-100 px-5 py-3 text-xs leading-5 text-slate-500 sm:px-6">Times shown is how often Google showed your website for searches containing the keyword in this period (impressions). It is not the total number of people who searched it: Google does not share that in Search Console. Google also hides very rare searches for privacy, and ignores the meta keywords tag when ranking pages. Keywords are re-read from your website every hour.</p>
+                        @endif
+                    </section>
+
                     <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="query-heading">
                         <div class="flex flex-col gap-2 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
                             <div>
-                                <h2 id="query-heading" class="text-lg font-semibold text-slate-950">Queries and ranking pages</h2>
-                                <p class="mt-1 text-sm text-slate-500">{{ $selectedSite }} · sorted by Google rank, best first</p>
+                                <h2 id="query-heading" class="text-lg font-semibold text-slate-950">Automatic searches on Google</h2>
+                                <p class="mt-1 text-sm text-slate-500">Every search Google showed {{ $selectedSite }} for, found by Google on its own · sorted by Google rank, best first</p>
                             </div>
                             <span class="inline-flex w-fit items-center gap-2 rounded-full bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700">
                                 Average position is not a fixed rank
@@ -311,6 +398,7 @@
                                     <a href="#{{ $group['key'] }}" class="rounded-xl border px-4 py-3 transition {{ $groupStyles[$groupIndex]['card'] }}">
                                         <span class="block text-2xl font-bold">{{ number_format(count($group['rows'])) }}</span>
                                         <span class="mt-0.5 block text-xs font-semibold">{{ $group['label'] }}</span>
+                                        <span class="mt-1 block text-xs opacity-80">{{ number_format($group['clicks']) }} {{ Str::plural('click', $group['clicks']) }}</span>
                                     </a>
                                 @endforeach
                             </nav>
@@ -331,7 +419,7 @@
                                         <tbody id="{{ $group['key'] }}" class="scroll-mt-20 divide-y divide-slate-100 border-t border-slate-200">
                                             <tr>
                                                 <th scope="colgroup" colspan="6" class="px-5 py-3 text-left sm:px-6 {{ $groupStyles[$groupIndex]['heading'] }}">
-                                                    <span class="text-sm font-semibold">{{ $group['label'] }} · {{ number_format(count($group['rows'])) }} {{ Str::plural('keyword', count($group['rows'])) }}</span>
+                                                    <span class="text-sm font-semibold">{{ $group['label'] }} · {{ number_format(count($group['rows'])) }} {{ Str::plural('keyword', count($group['rows'])) }} · {{ number_format($group['clicks']) }} {{ Str::plural('click', $group['clicks']) }}</span>
                                                     <span class="mt-0.5 block text-xs font-normal opacity-80">{{ $group['hint'] }}</span>
                                                 </th>
                                             </tr>
@@ -346,7 +434,12 @@
                                                 <td class="whitespace-nowrap px-5 py-4 text-slate-700">{{ number_format($row['clicks']) }}</td>
                                                 <td class="whitespace-nowrap px-5 py-4 text-slate-700">{{ number_format($row['impressions']) }}</td>
                                                 <td class="whitespace-nowrap px-5 py-4 text-slate-700">{{ number_format($row['ctr'] * 100, 1) }}%</td>
-                                                <td class="max-w-sm px-5 py-4 text-xs leading-5 text-slate-600 sm:px-6"><span class="block truncate">{{ $row['page'] }}</span></td>
+                                                <td class="max-w-sm px-5 py-4 text-xs leading-5 text-slate-600 sm:px-6">
+                                                    <span class="block truncate">{{ $row['page'] !== '' ? $row['page'] : '—' }}</span>
+                                                    @if($row['other_pages'] > 0)
+                                                        <span class="mt-0.5 block text-slate-400">+{{ $row['other_pages'] }} more {{ Str::plural('page', $row['other_pages']) }} for this keyword</span>
+                                                    @endif
+                                                </td>
                                             </tr>
                                         @endforeach
                                         </tbody>
@@ -366,7 +459,7 @@
                         @endif
 
                         <div class="border-t border-slate-100 px-5 py-3 text-xs leading-5 text-slate-500 sm:px-6">
-                            Includes data up to yesterday (Google's time). The last 2–3 days are fresh data that Google is still finalizing, so they can change slightly. This report is limited to 250 query/page combinations.
+                            Includes data up to yesterday (Google's time). The last 2–3 days are fresh data that Google is still finalizing, so they can change slightly. Rank is the keyword's average position across all your pages, as in the Queries tab of Search Console. Page shown is the page Google showed most often for that keyword.
                         </div>
                     </section>
                 @endif

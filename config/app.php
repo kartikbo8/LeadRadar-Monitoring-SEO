@@ -68,6 +68,12 @@ return [
     'timezone' => 'UTC',
 
     /*
+    | Times are stored in UTC and converted to this timezone only when shown to people.
+    */
+
+    'display_timezone' => env('APP_DISPLAY_TIMEZONE', 'Asia/Kolkata'),
+
+    /*
     |--------------------------------------------------------------------------
     | Application Locale Configuration
     |--------------------------------------------------------------------------
