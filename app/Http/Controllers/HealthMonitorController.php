@@ -278,7 +278,7 @@ class HealthMonitorController extends Controller
             'inlineScreenshots' => true,
         ])->render();
 
-        $reportDate = ($run->scanned_at ?? $run->created_at)->format('Y-m-d');
+        $reportDate = ($run->scanned_at ?? $run->created_at)->timezone(config('app.display_timezone'))->format('Y-m-d');
         $fileName = 'leadradar-health-report-'.Str::slug(str_replace('.', '-', $site->host)).'-'.$reportDate.'.html';
 
         return response($html, 200, [

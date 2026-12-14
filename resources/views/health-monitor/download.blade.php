@@ -21,7 +21,7 @@
             <p class="text-sm font-bold tracking-wide text-indigo-700">LeadRadar</p>
             <h1 class="mt-2 text-2xl font-semibold tracking-tight text-slate-950">Website health report</h1>
             <p class="mt-1 break-all text-sm text-slate-600">{{ $site->website_url }}</p>
-            <p class="mt-1 text-xs text-slate-500">Checked {{ ($run->scanned_at ?? $run->created_at)->format('M j, Y g:i A') }}</p>
+            <p class="mt-1 text-xs text-slate-500">Checked {{ ($run->scanned_at ?? $run->created_at)->timezone(config('app.display_timezone'))->format('M j, Y g:i A T') }}</p>
         </div>
         <button type="button" onclick="window.print()" class="no-print w-fit rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700">Print / Save as PDF</button>
     </header>

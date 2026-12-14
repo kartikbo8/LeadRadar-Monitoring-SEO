@@ -7,7 +7,7 @@
             <h2 id="scan-results-heading" class="mt-1 text-xl font-semibold text-slate-950">{{ $tool['title'] }} results</h2>
             <a href="{{ $run->monitoredSite->website_url }}" target="_blank" rel="noopener noreferrer" class="mt-1 inline-block break-all text-sm text-indigo-700 hover:underline">{{ $run->monitoredSite->host }} <span aria-hidden="true">&nearr;</span></a>
         </div>
-        <span class="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">{{ $run->scanned_at?->format('M j, Y g:i A') }}</span>
+        <span class="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">{{ $run->scanned_at?->timezone(config('app.display_timezone'))->format('M j, Y g:i A T') }}</span>
     </div>
 
     @switch($activeScan)
