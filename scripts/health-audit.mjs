@@ -66,6 +66,11 @@ for (const [subnet, prefix] of [
     nonPublic.addSubnet(subnet, prefix, 'ipv6');
 }
 
+// The browser is pinned to this address, so check it here too instead of trusting the caller.
+if (!isPublicIp(address)) {
+    throw new Error('Invalid audit input.');
+}
+
 /** Append the script file, line, and column an error came from so the report can point to it. */
 function withSourceLocation(message, location) {
     const text = String(message).split('\n')[0].slice(0, 300);
@@ -160,7 +165,10 @@ async function inspectPage(page) {
         const visible = (element) => {
             const style = getComputedStyle(element);
             const rect = element.getBoundingClientRect();
-            return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+            // checkVisibility() is false inside a closed <details> or other skipped content: those
+            // elements still have a box, but nobody can see them until the section is opened.
+            return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden'
+                && (element.checkVisibility?.({ visibilityProperty: true }) ?? true);
         };
         const accessibleName = (element) => shortText(
             element.getAttribute('aria-label')
@@ -218,9 +226,24 @@ async function inspectPage(page) {
                 if (ariaIssues.length >= 20) break;
         }
 
-        const luminance = (rgb) => {
-            const channels = rgb.match(/[\d.]+/g)?.slice(0, 3).map(Number) ?? [];
-            if (channels.length !== 3) return null;
+        // Computed colours can be oklch(), lab(), color(display-p3 …) and more, not only rgb().
+        // Painting the colour on a 1×1 canvas lets the browser convert any of them to sRGB.
+        const colorCanvas = document.createElement('canvas');
+        colorCanvas.width = 1;
+        colorCanvas.height = 1;
+        const colorContext = colorCanvas.getContext('2d', { willReadFrequently: true });
+        const toRgba = (color) => {
+            if (!colorContext) return null;
+            colorContext.clearRect(0, 0, 1, 1);
+            colorContext.fillStyle = 'rgba(0, 0, 0, 0)';
+            colorContext.fillStyle = color;
+            colorContext.fillRect(0, 0, 1, 1);
+            const [red, green, blue, alpha] = colorContext.getImageData(0, 0, 1, 1).data;
+            return { channels: [red, green, blue], alpha };
+        };
+        const luminance = (color) => {
+            const channels = toRgba(color)?.channels;
+            if (!channels) return null;
             const linear = channels.map((channel) => {
                 const value = channel / 255;
                 return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
@@ -248,7 +271,7 @@ async function inspectPage(page) {
                 const parentStyle = getComputedStyle(parent);
                 if (parentStyle.backgroundImage && parentStyle.backgroundImage !== 'none') return { color: null, layer: parent };
                 const candidate = parentStyle.backgroundColor;
-                if (candidate !== 'rgba(0, 0, 0, 0)' && candidate !== 'transparent') return { color: candidate, layer: parent };
+                if ((toRgba(candidate)?.alpha ?? 0) > 0) return { color: candidate, layer: parent };
             }
             return { color: 'rgb(255, 255, 255)', layer: null };
         };
