@@ -2,6 +2,7 @@
 
 use App\Exceptions\SearchConsoleException;
 use App\Services\GoogleSearchConsoleService;
+use App\Services\PublicHostResolver;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
@@ -168,6 +169,10 @@ it('shows authorized query, ranking page, and performance metrics for a selected
                 'ctr' => 0.0632,
                 'position' => 4.2,
             ]],
+            'queries' => [
+                ['query' => 'bulk packaging boxes', 'clicks' => 40, 'impressions' => 1900, 'ctr' => 0.021, 'position' => 14.6],
+                ['query' => 'industrial packaging supplier', 'clicks' => 24, 'impressions' => 380, 'ctr' => 0.0632, 'position' => 4.2],
+            ],
         ]);
 
     $encryptedToken = Crypt::encryptString(json_encode($token));
@@ -176,9 +181,9 @@ it('shows authorized query, ranking page, and performance metrics for a selected
         ->get('/search-console?site=sc-domain%3Aexample.com&range=28')
         ->assertOk()
         ->assertSeeTextInOrder([
-            '1', 'Rank 1–10 · Google page 1', '1', 'Rank 11–20 · Google page 2', '0', 'Rank 21–30 · Google page 3', '0', 'Rank 31+',
-            'Rank 1–10 · Google page 1 · 1 keyword', '#4', 'avg 4.2', 'industrial packaging supplier',
-            'Rank 11–20 · Google page 2 · 1 keyword', '#15', 'avg 14.6', 'bulk packaging boxes',
+            '1', 'Rank 1–10 · Google page 1', '24 clicks', '1', 'Rank 11–20 · Google page 2', '40 clicks', '0', 'Rank 21–30 · Google page 3', '0 clicks', '0', 'Rank 31+', '0 clicks',
+            'Rank 1–10 · Google page 1 · 1 keyword · 24 clicks', '#4', 'avg 4.2', 'industrial packaging supplier',
+            'Rank 11–20 · Google page 2 · 1 keyword · 40 clicks', '#15', 'avg 14.6', 'bulk packaging boxes',
         ])
         ->assertDontSeeText('Rank 21–30 · Google page 3 · ')
         ->assertSeeText('https://example.com/packaging')
@@ -204,6 +209,10 @@ it('hides queries seen fewer than 10 times unless the user picks another filter'
         'rows' => [
             ['query' => 'office chairs', 'page' => 'https://example.com/chairs', 'clicks' => 30, 'impressions' => 397, 'ctr' => 0.0756, 'position' => 6.4],
             ['query' => '12x20', 'page' => 'https://example.com/tables', 'clicks' => 0, 'impressions' => 3, 'ctr' => 0.0, 'position' => 1.0],
+        ],
+        'queries' => [
+            ['query' => 'office chairs', 'clicks' => 30, 'impressions' => 397, 'ctr' => 0.0756, 'position' => 6.4],
+            ['query' => '12x20', 'clicks' => 0, 'impressions' => 3, 'ctr' => 0.0, 'position' => 1.0],
         ],
     ]);
     $session = ['google_search_console_token' => Crypt::encryptString(json_encode($token))];
@@ -237,6 +246,7 @@ it('explains instead of graphing rank 0 when Google never showed the page for th
         'token' => $token,
         'summary' => ['clicks' => 0, 'impressions' => 0, 'ctr' => 0, 'position' => 0],
         'rows' => [],
+        'queries' => [],
         'trend' => [
             ['date' => '2026-11-14', 'clicks' => 0.0, 'impressions' => 0.0, 'ctr' => 0.0, 'position' => 0.0],
             ['date' => '2026-11-15', 'clicks' => 0.0, 'impressions' => 0.0, 'ctr' => 0.0, 'position' => 0.0],
@@ -288,6 +298,9 @@ it('renders a daily average-position graph for the exact query and page', functi
                 'ctr' => 0.0545,
                 'position' => 4.5,
             ]],
+            'queries' => [
+                ['query' => 'office chairs', 'clicks' => 12, 'impressions' => 220, 'ctr' => 0.0545, 'position' => 4.5],
+            ],
             'trend' => [
                 ['date' => '2026-11-07', 'clicks' => 2.0, 'impressions' => 40.0, 'ctr' => 0.05, 'position' => 5.2],
                 ['date' => '2026-11-08', 'clicks' => 3.0, 'impressions' => 60.0, 'ctr' => 0.05, 'position' => 4.2],
@@ -329,6 +342,7 @@ it('graphs the whole website over a longer chosen period', function () {
             'token' => $token,
             'summary' => ['clicks' => 40, 'impressions' => 900, 'ctr' => 0.044, 'position' => 11.2],
             'rows' => [],
+            'queries' => [],
             'trend' => [
                 ['date' => '2025-11-14', 'clicks' => 1.0, 'impressions' => 20.0, 'ctr' => 0.05, 'position' => 14.0],
                 ['date' => '2026-05-14', 'clicks' => 2.0, 'impressions' => 40.0, 'ctr' => 0.05, 'position' => 11.0],
@@ -373,6 +387,7 @@ it('shows an honest empty state when Search Console has no daily ranking data', 
             'token' => $token,
             'summary' => ['clicks' => 0, 'impressions' => 0, 'ctr' => 0, 'position' => 0],
             'rows' => [],
+            'queries' => [],
             'trend' => [],
         ]);
 
@@ -433,6 +448,13 @@ it('loads Search Console query and page data from the Google API', function () {
                 'position' => 4.6,
             ]]])
             ->push(['rows' => [[
+                'keys' => ['packaging supplier'],
+                'clicks' => 10,
+                'impressions' => 200,
+                'ctr' => 0.05,
+                'position' => 7.9,
+            ]]])
+            ->push(['rows' => [[
                 'keys' => ['2026-10-01'],
                 'clicks' => 3,
                 'impressions' => 40,
@@ -451,6 +473,7 @@ it('loads Search Console query and page data from the Google API', function () {
     expect($report['summary']['clicks'])->toBe(25.0)
         ->and($report['rows'][0]['query'])->toBe('packaging supplier')
         ->and($report['rows'][0]['position'])->toBe(4.6)
+        ->and($report['queries'])->toBe([['query' => 'packaging supplier', 'clicks' => 10.0, 'impressions' => 200.0, 'ctr' => 0.05, 'position' => 7.9]])
         ->and($report['trend'])->toBe([[
             'date' => '2026-10-01',
             'clicks' => 3.0,
@@ -461,11 +484,13 @@ it('loads Search Console query and page data from the Google API', function () {
 
     Http::assertSent(fn (Request $request): bool => $request->hasHeader('Authorization', 'Bearer access-token')
         && ($request->data()['dimensions'] ?? null) === ['query', 'page']
-        && $request->data()['rowLimit'] === 250
+        && $request->data()['rowLimit'] === 25000
         && $request->data()['dataState'] === 'all');
+    Http::assertSent(fn (Request $request): bool => ($request->data()['dimensions'] ?? null) === ['query']
+        && $request->data()['rowLimit'] === 25000);
     Http::assertSent(fn (Request $request): bool => ($request->data()['dimensions'] ?? null) === ['date']
         && ! isset($request->data()['dimensionFilterGroups']));
-    Http::assertSentCount(3);
+    Http::assertSentCount(4);
 });
 
 it('requests daily positions filtered to the exact query and page', function () {
@@ -485,6 +510,13 @@ it('requests daily positions filtered to the exact query and page', function () 
                 'impressions' => 200,
                 'ctr' => 0.06,
                 'position' => 4.5,
+            ]]])
+            ->push(['rows' => [[
+                'keys' => ['packaging supplier'],
+                'clicks' => 10,
+                'impressions' => 200,
+                'ctr' => 0.05,
+                'position' => 7.9,
             ]]])
             ->push(['rows' => [[
                 'keys' => ['2026-11-01'],
@@ -520,7 +552,7 @@ it('requests daily positions filtered to the exact query and page', function () 
                 ['dimension' => 'page', 'operator' => 'equals', 'expression' => 'https://example.com/chairs'],
             ],
         ]]);
-    Http::assertSentCount(3);
+    Http::assertSentCount(4);
 });
 
 it('surfaces Search Console permission errors without hiding them', function () {
@@ -553,3 +585,124 @@ it('explains which Google setting caused a permission error', function (array $e
         'tick the Search Console permission box',
     ],
 ]);
+
+it('groups keywords by their overall position like the Queries tab, not by a single page', function () {
+    configuredGoogleSearchConsole();
+    $this->travelTo(Carbon::parse('2026-11-16 12:00:00'));
+
+    $token = validSearchConsoleToken();
+    $searchConsoleService = $this->mock(GoogleSearchConsoleService::class);
+    $searchConsoleService->shouldReceive('isConfigured')->andReturn(true);
+    $searchConsoleService->shouldReceive('listSites')->andReturn([
+        'token' => $token,
+        'sites' => [['site_url' => 'sc-domain:example.com', 'permission_level' => 'siteOwner']],
+    ]);
+    $searchConsoleService->shouldReceive('searchAnalytics')->once()->andReturn([
+        'token' => $token,
+        'summary' => ['clicks' => 5, 'impressions' => 120, 'ctr' => 0.0417, 'position' => 9.0],
+        'rows' => [
+            ['query' => 'conference table', 'page' => 'https://example.com/old-tables', 'clicks' => 1, 'impressions' => 30, 'ctr' => 0.033, 'position' => 14.0],
+            ['query' => 'conference table', 'page' => 'https://example.com/meeting-tables', 'clicks' => 4, 'impressions' => 90, 'ctr' => 0.044, 'position' => 12.0],
+        ],
+        'queries' => [
+            ['query' => 'conference table', 'clicks' => 5, 'impressions' => 100, 'ctr' => 0.05, 'position' => 8.6],
+        ],
+    ]);
+
+    $this->withSession(['google_search_console_token' => Crypt::encryptString(json_encode($token))])
+        ->get('/search-console?site=sc-domain%3Aexample.com&range=28')
+        ->assertOk()
+        ->assertSeeTextInOrder([
+            'Rank 1–10 · Google page 1 · 1 keyword · 5 clicks', '#9', 'avg 8.6', 'conference table',
+            'https://example.com/meeting-tables', '+1 more page for this keyword',
+        ])
+        ->assertDontSeeText('Rank 11–20 · Google page 2 · ')
+        ->assertDontSeeText('https://example.com/old-tables');
+});
+
+/**
+ * Mocks a connected Google account for sc-domain:example.com whose report has the given searches.
+ *
+ * @param  list<array{query: string, clicks: float, impressions: float, ctr: float, position: float}>  $queries
+ * @return array<string, string>
+ */
+function connectedDomainPropertyWithQueries(array $queries): array
+{
+    configuredGoogleSearchConsole();
+    $token = validSearchConsoleToken();
+    $searchConsoleService = test()->mock(GoogleSearchConsoleService::class);
+    $searchConsoleService->shouldReceive('isConfigured')->andReturn(true);
+    $searchConsoleService->shouldReceive('listSites')->andReturn([
+        'token' => $token,
+        'sites' => [['site_url' => 'sc-domain:example.com', 'permission_level' => 'siteOwner']],
+    ]);
+    $searchConsoleService->shouldReceive('searchAnalytics')->andReturn([
+        'token' => $token,
+        'summary' => ['clicks' => 5, 'impressions' => 105, 'ctr' => 0.05, 'position' => 9.0],
+        'rows' => [
+            ['query' => 'conference table', 'page' => 'https://www.example.com/tables', 'clicks' => 3, 'impressions' => 40, 'ctr' => 0.075, 'position' => 6.4],
+        ],
+        'queries' => $queries,
+        'trend' => [],
+    ]);
+
+    return ['google_search_console_token' => Crypt::encryptString(json_encode($token))];
+}
+
+it('reads the meta keywords of the website and shows how each one does on Google', function () {
+    $this->travelTo(Carbon::parse('2026-11-16 12:00:00'));
+    $session = connectedDomainPropertyWithQueries([
+        ['query' => 'conference table', 'clicks' => 3, 'impressions' => 40, 'ctr' => 0.075, 'position' => 6.4],
+        ['query' => 'conference tables noida', 'clicks' => 2, 'impressions' => 60, 'ctr' => 0.033, 'position' => 11.2],
+        ['query' => 'table for conference room', 'clicks' => 0, 'impressions' => 5, 'ctr' => 0, 'position' => 18.0],
+        ['query' => 'portable conference speaker', 'clicks' => 9, 'impressions' => 500, 'ctr' => 0.018, 'position' => 3.0],
+    ]);
+    $this->mock(PublicHostResolver::class)
+        ->shouldReceive('resolve')
+        ->once()
+        ->with('www.example.com')
+        ->andReturn('93.184.216.34');
+    Http::preventStrayRequests();
+    Http::fake([
+        'www.example.com/*' => Http::response(
+            '<html><head><title>Tables</title><meta name="keywords" content="Conference  Table, ergonomic sofa, conference table"></head><body><p>Tables</p></body></html>',
+            200,
+            ['Content-Type' => 'text/html'],
+        ),
+    ]);
+
+    $this->withSession($session)
+        ->get('/search-console?site=sc-domain%3Aexample.com&range=28&seo_keywords=1')
+        ->assertOk()
+        ->assertSeeTextInOrder([
+            "Your website's SEO keywords", '2 keywords from 1 page',
+            'conference table', '#6', 'avg 6.4', '105', '5', '3 searches',
+            'conference tables noida', '#11 · 60 shown · 2 clicks',
+            'conference table', '#6 · 40 shown · 3 clicks',
+            'table for conference room', '#18 · 5 shown · 0 clicks',
+            'https://www.example.com/',
+            'ergonomic sofa', 'Not seen on Google', 'No searches in this period',
+            'Automatic searches on Google',
+        ]);
+
+    // The keywords are reused on the next visit without reading the website again.
+    $this->withSession($session)
+        ->get('/search-console?site=sc-domain%3Aexample.com&range=7')
+        ->assertOk()
+        ->assertSeeText('ergonomic sofa');
+
+    Http::assertSentCount(1);
+});
+
+it('reads the website only when asked to', function () {
+    $this->travelTo(Carbon::parse('2026-11-16 12:00:00'));
+    $session = connectedDomainPropertyWithQueries([]);
+    Http::preventStrayRequests();
+
+    $this->withSession($session)
+        ->get('/search-console?site=sc-domain%3Aexample.com&range=28')
+        ->assertOk()
+        ->assertSeeText('Read SEO keywords from my website');
+
+    Http::assertNothingSent();
+});
