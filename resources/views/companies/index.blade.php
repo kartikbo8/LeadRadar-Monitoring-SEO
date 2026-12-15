@@ -82,7 +82,7 @@
                         <p class="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Analyzed domain</p>
                         <h2 id="overview-heading" class="mt-1 text-2xl font-semibold text-slate-950">{{ $audit['domain'] }}</h2>
                     </div>
-                    <a href="{{ $audit['website'] }}" target="_blank" rel="noopener noreferrer" class="text-sm font-medium text-indigo-700 hover:text-indigo-900">
+                    <a href="{{ $audit['website'] }}" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-6 items-center text-sm font-medium text-indigo-700 hover:text-indigo-900">
                         Open website <span aria-hidden="true">&nearr;</span>
                     </a>
                 </div>
@@ -140,7 +140,7 @@
 
                 <div role="note" class="flex flex-col gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm leading-6 text-indigo-950 sm:flex-row sm:items-center sm:justify-between">
                     <p>This scan shows which keywords appear on each page. It does not show Google rankings. For your own verified website, use Search Console.</p>
-                    <a href="{{ route('search-console.index') }}" class="shrink-0 font-semibold text-indigo-700 hover:text-indigo-900 hover:underline">Open Search Console &rarr;</a>
+                    <a href="{{ route('search-console.index') }}" class="inline-flex min-h-6 items-center shrink-0 font-semibold text-indigo-700 hover:text-indigo-900 hover:underline">Open Search Console &rarr;</a>
                 </div>
 
                 <div class="grid gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.9fr)]">
@@ -169,7 +169,7 @@
                                             @foreach($keyword['page_details'] as $page)
                                                 <li class="flex min-w-0 items-start justify-between gap-3">
                                                     <div class="min-w-0">
-                                                        <a href="#scanned-page-{{ $page['index'] }}" class="block truncate text-sm font-medium text-indigo-700 hover:underline">
+                                                        <a href="#scanned-page-{{ $page['index'] }}" class="block truncate text-sm leading-6 font-medium text-indigo-700 hover:underline">
                                                             {{ $page['title'] !== '' ? $page['title'] : $page['url'] }}
                                                         </a>
                                                         <span class="mt-0.5 block truncate text-xs text-slate-500">{{ $page['url'] }}</span>
@@ -231,7 +231,7 @@
                             >
                                 <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                                     <div class="min-w-0">
-                                        <a href="{{ $page['url'] }}" target="_blank" rel="noopener noreferrer" class="break-all text-xs text-indigo-700 hover:underline">
+                                        <a href="{{ $page['url'] }}" target="_blank" rel="noopener noreferrer" class="inline-block break-all py-1 text-xs text-indigo-700 hover:underline">
                                             {{ $page['url'] }}
                                         </a>
                                         <h3 class="mt-1 text-base font-semibold text-slate-900">{{ $page['title'] }}</h3>

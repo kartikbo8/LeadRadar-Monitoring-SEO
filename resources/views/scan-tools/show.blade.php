@@ -13,7 +13,7 @@
         <header class="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
             <div class="grid gap-6 bg-gradient-to-br from-indigo-50 via-white to-white p-6 sm:p-9 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
                 <div>
-                    <a href="{{ route('companies.index') }}" class="text-sm font-semibold text-indigo-700 hover:underline">&larr; Website dashboard</a>
+                    <a href="{{ route('companies.index') }}" class="inline-flex min-h-6 items-center text-sm font-semibold text-indigo-700 hover:underline">&larr; Website dashboard</a>
                     <div class="mt-5 flex flex-wrap items-center gap-2">
                         <span class="rounded-full border border-indigo-200 bg-white px-3 py-1 text-xs font-semibold uppercase tracking-wide text-indigo-700">{{ $tool['priority'] }}</span>
                         <span class="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">{{ $tool['title'] }}</span>
@@ -93,7 +93,7 @@
                 <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" aria-labelledby="report-help-heading">
                     <h2 id="report-help-heading" class="text-base font-semibold text-slate-950">Need to locate a heading?</h2>
                     <p class="mt-2 text-sm leading-6 text-slate-600">In the website audit report, each heading shows its H1, H2, or H3 level and links back to the matching spot on the scanned page.</p>
-                    <a href="{{ route('companies.index') }}" class="mt-3 inline-flex text-sm font-semibold text-indigo-700 hover:underline">Open website audit &rarr;</a>
+                    <a href="{{ route('companies.index') }}" class="mt-3 inline-flex min-h-6 items-center text-sm font-semibold text-indigo-700 hover:underline">Open website audit &rarr;</a>
                 </section>
             </aside>
         </main>
