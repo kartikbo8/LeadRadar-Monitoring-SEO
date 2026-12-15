@@ -15,6 +15,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Vite;
@@ -109,14 +110,15 @@ class HealthMonitorController extends Controller
 
         DB::transaction(function () use ($site, $websiteUrl, $host): void {
             $site->runs()->delete();
-            $site->update([
+            // verified_at is not mass assignable, so ownership can only change on purpose.
+            $site->forceFill([
                 'website_url' => $websiteUrl,
                 'host' => $host,
                 'verification_token' => Str::random(48),
                 'verified_at' => null,
                 'is_active' => false,
                 'last_scanned_at' => null,
-            ]);
+            ])->save();
         });
         Storage::disk('local')->deleteDirectory(MonitoredSite::screenshotDirectory($site->id));
 
@@ -171,10 +173,10 @@ class HealthMonitorController extends Controller
 
     private function markVerified(MonitoredSite $site): RedirectResponse
     {
-        $site->update([
+        $site->forceFill([
             'verified_at' => now(),
             'is_active' => true,
-        ]);
+        ])->save();
 
         return back()->with('status', 'Domain verified. Daily monitoring is now enabled.');
     }
@@ -223,6 +225,13 @@ class HealthMonitorController extends Controller
 
         set_time_limit(PlaywrightResponsiveAuditService::PREVIEW_TIMEOUT_SECONDS + 30);
 
+        // Each preview starts a browser on the web server, so one user runs one preview at a time.
+        $lock = Cache::lock('fix-preview:user:'.$request->user()->id, PlaywrightResponsiveAuditService::PREVIEW_TIMEOUT_SECONDS + 30);
+
+        if (! $lock->get()) {
+            return response()->json(['message' => 'A fix preview is already running. Wait for it to finish, then try again.'], 429);
+        }
+
         try {
             $result = $browserAudit->previewFix(
                 $site->host,
@@ -234,6 +243,8 @@ class HealthMonitorController extends Controller
             );
         } catch (WebsiteAuditException|RuntimeException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
+        } finally {
+            $lock->release();
         }
 
         return response()->json($result);

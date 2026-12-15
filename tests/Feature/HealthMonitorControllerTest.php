@@ -21,7 +21,7 @@ it('redirects guests to sign in before showing the monitoring dashboard', functi
 
 it('requires DNS verification before a site can be scanned', function () {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->create([
+    $site = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
@@ -43,7 +43,7 @@ it('requires DNS verification before a site can be scanned', function () {
 it('does not disclose or modify another user\'s monitored site', function () {
     $owner = User::factory()->create();
     $otherUser = User::factory()->create();
-    $site = $owner->monitoredSites()->create([
+    $site = $owner->monitoredSites()->forceCreate([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
@@ -117,7 +117,7 @@ it('creates a DNS verification record only after the user confirms authorization
 
 it('verifies a DNS token and enables daily monitoring', function () {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->create([
+    $site = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
@@ -142,7 +142,7 @@ it('verifies a DNS token and enables daily monitoring', function () {
 
 it('queues an immediate check for an owned verified domain', function () {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->create([
+    $site = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
@@ -170,7 +170,7 @@ it('queues an immediate check for an owned verified domain', function () {
 
 it('offers a run again button on the latest failed check only', function () {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->create([
+    $site = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
@@ -190,7 +190,7 @@ it('offers a run again button on the latest failed check only', function () {
 
 it('shows saved findings without rendering page errors as HTML', function () {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->create([
+    $site = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
@@ -228,14 +228,14 @@ it('schedules one daily check for each verified active site', function () {
     $this->travelTo(now()->startOfDay());
     $scheduledDate = now()->toDateString();
     $user = User::factory()->create();
-    $activeSite = $user->monitoredSites()->create([
+    $activeSite = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://active.example.test/',
         'host' => 'active.example.test',
         'verification_token' => 'active-token',
         'verified_at' => now(),
         'is_active' => true,
     ]);
-    $pausedSite = $user->monitoredSites()->create([
+    $pausedSite = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://paused.example.test/',
         'host' => 'paused.example.test',
         'verification_token' => 'paused-token',
@@ -269,7 +269,7 @@ it('schedules one daily check for each verified active site', function () {
 
 it('keeps verification when only the scheme of a site changes', function () {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->create([
+    $site = $user->monitoredSites()->forceCreate([
         'website_url' => 'http://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
@@ -299,7 +299,7 @@ it('keeps verification when only the scheme of a site changes', function () {
 
 it('resets verification and history when the domain of a site changes', function () {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->create([
+    $site = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
@@ -332,12 +332,12 @@ it('resets verification and history when the domain of a site changes', function
 
 it('rejects editing a site to a domain the user already monitors', function () {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->create([
+    $site = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
     ]);
-    $user->monitoredSites()->create([
+    $user->monitoredSites()->forceCreate([
         'website_url' => 'https://other.test/',
         'host' => 'other.test',
         'verification_token' => 'other-token',
@@ -358,7 +358,7 @@ it('rejects editing a site to a domain the user already monitors', function () {
 
 it('blocks editing while a health check is in progress', function () {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->create([
+    $site = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
@@ -382,7 +382,7 @@ it('blocks editing while a health check is in progress', function () {
 
 it('does not let a user edit another user\'s monitored site', function () {
     $owner = User::factory()->create();
-    $site = $owner->monitoredSites()->create([
+    $site = $owner->monitoredSites()->forceCreate([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
@@ -400,7 +400,7 @@ it('does not let a user edit another user\'s monitored site', function () {
 
 it('verifies a subdomain using a TXT record on its root domain', function () {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->create([
+    $site = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://www.example.test/',
         'host' => 'www.example.test',
         'verification_token' => 'verification-token',
@@ -418,7 +418,7 @@ it('verifies a subdomain using a TXT record on its root domain', function () {
 
 it('rejects a verification record domain that is not the host or its parent', function () {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->create([
+    $site = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://www.example.test/',
         'host' => 'www.example.test',
         'verification_token' => 'verification-token',
@@ -441,7 +441,7 @@ it('does not offer public suffixes as verification record domains', function () 
 
 it('verifies a site using a homepage meta tag', function () {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->create([
+    $site = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://www.example.test/',
         'host' => 'www.example.test',
         'verification_token' => 'verification-token',
@@ -462,7 +462,7 @@ it('verifies a site using a homepage meta tag', function () {
 
 it('does not verify when the homepage meta tag is missing or wrong', function (string $html) {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->create([
+    $site = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://www.example.test/',
         'host' => 'www.example.test',
         'verification_token' => 'verification-token',
@@ -484,7 +484,7 @@ it('does not verify when the homepage meta tag is missing or wrong', function (s
 
 it('shows a friendly error when the homepage cannot be fetched for meta verification', function () {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->create([
+    $site = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://www.example.test/',
         'host' => 'www.example.test',
         'verification_token' => 'verification-token',
@@ -504,7 +504,7 @@ it('shows a friendly error when the homepage cannot be fetched for meta verifica
 it('shows scan times in the display timezone instead of UTC', function () {
     config(['app.display_timezone' => 'Asia/Kolkata']);
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->create([
+    $site = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
@@ -519,4 +519,16 @@ it('shows scan times in the display timezone instead of UTC', function () {
         ->assertOk()
         ->assertSee('Last scan: Dec 14, 2026 12:10 PM IST')
         ->assertDontSee('6:40 AM');
+});
+
+it('never lets request data set a site\'s owner or verification', function () {
+    $site = new MonitoredSite([
+        'website_url' => 'https://example.test/',
+        'user_id' => 99,
+        'verified_at' => now(),
+    ]);
+
+    expect($site->user_id)->toBeNull()
+        ->and($site->verified_at)->toBeNull()
+        ->and($site->website_url)->toBe('https://example.test/');
 });
