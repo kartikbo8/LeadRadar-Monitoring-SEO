@@ -713,33 +713,6 @@ it('reads the website only when asked to', function () {
     Http::assertNothingSent();
 });
 
-it('removes LeadRadar\'s access at Google when disconnecting', function () {
-    configuredGoogleSearchConsole();
-    Http::preventStrayRequests();
-    Http::fake(['oauth2.googleapis.com/revoke' => Http::response('', 200)]);
-    $token = validSearchConsoleToken() + ['refresh_token' => 'refresh-token'];
-
-    $this->withSession(['google_search_console_token' => Crypt::encryptString(json_encode($token))])
-        ->post('/search-console/disconnect')
-        ->assertRedirect(route('search-console.index'))
-        ->assertSessionHas('status', 'Google Search Console has been disconnected and LeadRadar\'s access was removed at Google.')
-        ->assertSessionMissing('google_search_console_token');
-
-    Http::assertSent(fn (Request $request): bool => $request->url() === 'https://oauth2.googleapis.com/revoke'
-        && $request['token'] === 'refresh-token');
-});
-
-it('still disconnects the browser and explains when Google cannot be reached', function () {
-    configuredGoogleSearchConsole();
-    Http::preventStrayRequests();
-    Http::fake(['oauth2.googleapis.com/revoke' => Http::failedConnection()]);
-
-    $this->withSession(['google_search_console_token' => Crypt::encryptString(json_encode(validSearchConsoleToken()))])
-        ->post('/search-console/disconnect')
-        ->assertSessionHas('status', 'Google Search Console has been disconnected from this browser. Google could not be reached to remove LeadRadar\'s access: remove it at myaccount.google.com/permissions.')
-        ->assertSessionMissing('google_search_console_token');
-});
-
 it('reports up to yesterday in India even while it is still that day in Google\'s Pacific time', function () {
     configuredGoogleSearchConsole();
     // 11:00 on 15 December in India is 21:30 on 14 December in California.

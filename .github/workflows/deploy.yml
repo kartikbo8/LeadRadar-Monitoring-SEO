@@ -1,0 +1,88 @@
+# Auto-deploy LeadRadar to alwaysdata on every push to main.
+# Save this file in your repo at: .github/workflows/deploy.yml
+name: Deploy to alwaysdata
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  SSH_HOST: ssh-kartikey.alwaysdata.net
+  SSH_USER: kartikey
+  APP_DIR: /home/kartikey/leadradar
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up SSH key
+        env:
+          SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          if printf '%s' "$SSH_KEY" | grep -q "BEGIN OPENSSH PRIVATE KEY"; then
+            printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/id_ed25519
+          else
+            printf '%s' "$SSH_KEY" | tr -d ' \r\n\t' | base64 -d > ~/.ssh/id_ed25519
+          fi
+          chmod 600 ~/.ssh/id_ed25519
+          if ssh-keygen -y -f ~/.ssh/id_ed25519 > /dev/null 2>&1; then
+            echo "Key OK: $(ssh-keygen -lf ~/.ssh/id_ed25519)"
+          else
+            echo "::error::SSH_PRIVATE_KEY secret is not a valid key (length ${#SSH_KEY} chars). Copy it again from the server."
+            exit 1
+          fi
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          printf 'Host *\n  IdentityFile ~/.ssh/id_ed25519\n  IdentitiesOnly yes\n' > ~/.ssh/config
+          ssh "$SSH_USER@$SSH_HOST" "echo SSH login OK"
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+
+      - name: Install PHP dependencies (production)
+        run: composer install --no-dev --optimize-autoloader --no-interaction --no-progress --no-scripts
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Build frontend assets
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+
+      - name: Upload files
+        run: |
+          rsync -az --delete \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='node_modules/' \
+            --exclude='.env' \
+            --exclude='storage/' \
+            --exclude='database/database.sqlite' \
+            --exclude='bootstrap/cache/*.php' \
+            --exclude='tests/' \
+            --exclude='.claude/' \
+            ./ "$SSH_USER@$SSH_HOST:$APP_DIR/"
+
+      - name: Run migrations and refresh caches
+        run: |
+          ssh "$SSH_USER@$SSH_HOST" "cd $APP_DIR && \
+            php artisan package:discover --ansi && \
+            php artisan migrate --force && \
+            php artisan optimize:clear && \
+            php artisan config:cache && \
+            php artisan view:cache && \
+            php artisan queue:restart"

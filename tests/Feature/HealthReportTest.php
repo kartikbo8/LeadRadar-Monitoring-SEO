@@ -180,7 +180,7 @@ it('detects spam words, hidden outbound links and obfuscated scripts while crawl
 
 it('renders the full report for the latest completed check', function () {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->forceCreate([
+    $site = $user->monitoredSites()->create([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
@@ -215,7 +215,7 @@ it('renders the full report for the latest completed check', function () {
 
 it('downloads a completed report as a standalone HTML file for its owner only', function () {
     $owner = User::factory()->create();
-    $site = $owner->monitoredSites()->forceCreate([
+    $site = $owner->monitoredSites()->create([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
@@ -254,7 +254,7 @@ it('downloads a completed report as a standalone HTML file for its owner only', 
 
 it('does not download a report for a check that has not completed', function () {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->forceCreate([
+    $site = $user->monitoredSites()->create([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
@@ -276,7 +276,7 @@ it('does not download a report for a check that has not completed', function () 
 function runWithScreenshot(): array
 {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->forceCreate([
+    $site = $user->monitoredSites()->create([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
