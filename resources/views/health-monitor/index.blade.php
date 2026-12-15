@@ -269,7 +269,7 @@
                                                         <span class="w-fit rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold uppercase text-amber-800">{{ $issue['severity'] }}{{ isset($issue['device']) ? ' · '.$issue['device'] : '' }}</span>
                                                     </div>
                                                     @if(!empty($issue['page']))
-                                                        <a href="{{ $issue['page'] }}" target="_blank" rel="noopener noreferrer" class="mt-1 inline-block break-all text-xs text-amber-800 underline">{{ $issue['page'] }}</a>
+                                                        <a href="{{ $issue['page'] }}" target="_blank" rel="noopener noreferrer" class="mt-1 inline-block break-all py-1 text-xs text-amber-800 underline">{{ $issue['page'] }}</a>
                                                     @endif
                                                 </li>
                                             @endforeach

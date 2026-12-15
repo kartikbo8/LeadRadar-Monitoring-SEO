@@ -194,7 +194,7 @@
                                 @if($hasRankingTarget)
                                     <p class="mt-1 break-words text-sm font-medium text-slate-700">{{ $selectedQuery }}</p>
                                     <p class="mt-1 break-all text-xs leading-5 text-slate-500">{{ $selectedPage }}</p>
-                                    <a href="{{ route('search-console.index', ['site' => $selectedSite, 'range' => $range, 'min_impressions' => $minImpressions]) }}" class="mt-2 inline-block text-xs font-semibold text-indigo-700 hover:text-indigo-900">← Show the whole website instead</a>
+                                    <a href="{{ route('search-console.index', ['site' => $selectedSite, 'range' => $range, 'min_impressions' => $minImpressions]) }}" class="mt-2 inline-block py-1 text-xs font-semibold text-indigo-700 hover:text-indigo-900">← Show the whole website instead</a>
                                 @else
                                     <p class="mt-1 text-sm text-slate-500">Whole website · {{ $selectedSite }}</p>
                                 @endif
@@ -327,7 +327,7 @@
                                                         <span class="text-xs text-slate-500">No searches in this period</span>
                                                     @else
                                                         <details>
-                                                            <summary class="cursor-pointer text-sm font-semibold text-indigo-700 hover:text-indigo-900">{{ number_format(count($seoKeyword['matches'])) }} {{ Str::plural('search', count($seoKeyword['matches'])) }}</summary>
+                                                            <summary class="cursor-pointer py-0.5 text-sm font-semibold text-indigo-700 hover:text-indigo-900">{{ number_format(count($seoKeyword['matches'])) }} {{ Str::plural('search', count($seoKeyword['matches'])) }}</summary>
                                                             <ul class="mt-2 max-h-72 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200 text-xs">
                                                                 @foreach($seoKeyword['matches'] as $match)
                                                                     <li class="flex items-start justify-between gap-3 px-3 py-2">

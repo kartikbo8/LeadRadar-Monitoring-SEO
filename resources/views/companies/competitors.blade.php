@@ -306,12 +306,12 @@
                                             @endphp
                                             <tr class="align-top transition hover:bg-slate-50/70">
                                                 <td class="max-w-sm px-5 py-4 sm:px-6">
-                                                    <a href="{{ $googleSearchUrl }}" target="_blank" rel="noopener noreferrer" class="font-semibold text-indigo-700 hover:underline">
+                                                    <a href="{{ $googleSearchUrl }}" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-6 items-center font-semibold text-indigo-700 hover:underline">
                                                         {{ $keyword['term'] }}
                                                     </a>
                                                     <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-                                                        <a href="{{ $googleSearchUrl }}" target="_blank" rel="noopener noreferrer" class="font-medium text-slate-600 hover:text-indigo-700 hover:underline">Open Google results</a>
-                                                        <a href="{{ $siteSearchUrl }}" target="_blank" rel="noopener noreferrer" class="font-medium text-slate-600 hover:text-indigo-700 hover:underline">Find this site</a>
+                                                        <a href="{{ $googleSearchUrl }}" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-6 items-center font-medium text-slate-600 hover:text-indigo-700 hover:underline">Open Google results</a>
+                                                        <a href="{{ $siteSearchUrl }}" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-6 items-center font-medium text-slate-600 hover:text-indigo-700 hover:underline">Find this site</a>
                                                     </div>
                                                 </td>
                                                 <td class="px-5 py-4 sm:px-6">
@@ -407,7 +407,7 @@
                                                     </dd>
                                                 </div>
                                                 <div>
-                                                    <a href="{{ $page['url'] }}" target="_blank" rel="noopener noreferrer" class="text-xs font-semibold text-indigo-700 hover:underline">Open page</a>
+                                                    <a href="{{ $page['url'] }}" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-6 items-center text-xs font-semibold text-indigo-700 hover:underline">Open page</a>
                                                 </div>
                                             </dl>
                                         </details>
@@ -426,7 +426,7 @@
                         </div>
                         <h2 class="mt-4 text-base font-semibold text-slate-950">Start with a competitor website</h2>
                         <p class="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-600">Scan public pages to see their on-page terms and where those terms appear.</p>
-                        <a href="{{ route('search-console.index') }}" class="mt-4 inline-flex text-sm font-semibold text-indigo-700 hover:text-indigo-900">See your own Google rankings <span class="ml-1" aria-hidden="true">&rarr;</span></a>
+                        <a href="{{ route('search-console.index') }}" class="mt-4 inline-flex min-h-6 items-center text-sm font-semibold text-indigo-700 hover:text-indigo-900">See your own Google rankings <span class="ml-1" aria-hidden="true">&rarr;</span></a>
                     </section>
                 @endif
             </main>

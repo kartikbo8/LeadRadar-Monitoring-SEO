@@ -9,7 +9,7 @@
 <body class="m-0 bg-[#f1eff6] font-sans antialiased">
 <main class="flex min-h-screen items-center justify-center bg-[#f1eff6] px-4 py-10 sm:px-6">
     <section class="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-xl shadow-indigo-950/5 sm:p-8">
-        <a href="{{ route('companies.index') }}" class="text-sm font-bold tracking-wide text-indigo-700">LeadRadar</a>
+        <a href="{{ route('companies.index') }}" class="inline-flex min-h-6 items-center text-sm font-bold tracking-wide text-indigo-700">LeadRadar</a>
         <h1 class="mt-6 text-2xl font-semibold tracking-tight text-slate-950">Sign in to site monitoring</h1>
         <p class="mt-2 text-sm leading-6 text-slate-600">Manage DNS-verified websites and review their scheduled health checks.</p>
 
@@ -36,12 +36,12 @@
             <div>
                 <div class="mb-1.5 flex items-center justify-between">
                     <label for="password" class="block text-sm font-medium text-slate-700">Password</label>
-                    <a href="{{ route('password.request') }}" class="text-sm font-semibold text-indigo-700 hover:underline">Forgot password?</a>
+                    <a href="{{ route('password.request') }}" class="inline-flex min-h-6 items-center text-sm font-semibold text-indigo-700 hover:underline">Forgot password?</a>
                 </div>
                 <input id="password" name="password" type="password" autocomplete="current-password" required class="w-full rounded-xl border border-slate-300 px-3.5 py-3 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100">
             </div>
-            <label class="flex items-center gap-2 text-sm text-slate-600">
-                <input type="checkbox" name="remember" value="1" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
+            <label class="flex min-h-6 items-center gap-2 text-sm text-slate-600">
+                <input type="checkbox" name="remember" value="1" class="size-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
                 Remember me
             </label>
             <button type="submit" class="rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-200">Sign in</button>
@@ -49,7 +49,7 @@
 
         <p class="mt-6 text-center text-sm text-slate-600">
             New to LeadRadar?
-            <a href="{{ route('register') }}" class="font-semibold text-indigo-700 hover:underline">Create an account</a>
+            <a href="{{ route('register') }}" class="inline-flex min-h-6 items-center font-semibold text-indigo-700 hover:underline">Create an account</a>
         </p>
     </section>
 </main>

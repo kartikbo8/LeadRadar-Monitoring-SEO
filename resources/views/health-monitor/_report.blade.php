@@ -110,7 +110,7 @@
         <div class="mt-3 grid gap-3">
             @foreach($problemPages as $url => $rows)
                 <div class="rounded-lg border border-slate-100 bg-slate-50 p-3">
-                    <a href="{{ $url }}" target="_blank" rel="noopener noreferrer" class="break-all text-sm font-medium text-indigo-700 hover:underline">{{ $pathOf($url) }}</a>
+                    <a href="{{ $url }}" target="_blank" rel="noopener noreferrer" class="inline-block break-all py-0.5 text-sm font-medium text-indigo-700 hover:underline">{{ $pathOf($url) }}</a>
                     <div class="mt-2 grid gap-2 sm:grid-cols-3">
                         @foreach($devices as $deviceKey => $deviceLabel)
                             @php($row = $rows->firstWhere('device', $deviceKey))
@@ -167,7 +167,7 @@
                     @foreach($okPages as $url => $rows)
                         <li class="flex min-w-0 items-center gap-2 text-xs">
                             <span class="shrink-0 font-bold text-emerald-600" aria-hidden="true">✓</span>
-                            <a href="{{ $url }}" target="_blank" rel="noopener noreferrer" class="truncate text-slate-700 hover:text-indigo-700 hover:underline" title="{{ $url }}">{{ $pathOf($url) }}</a>
+                            <a href="{{ $url }}" target="_blank" rel="noopener noreferrer" class="truncate leading-6 text-slate-700 hover:text-indigo-700 hover:underline" title="{{ $url }}">{{ $pathOf($url) }}</a>
                         </li>
                     @endforeach
                 </ul>
@@ -189,7 +189,7 @@
                 @foreach($links['broken'] as $link)
                     <li class="rounded-lg border border-rose-200 bg-rose-50 p-3">
                         <div class="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
-                            <a href="{{ $link['url'] }}" target="_blank" rel="noopener noreferrer" class="break-all text-sm font-medium text-rose-900 underline">{{ $link['url'] }}</a>
+                            <a href="{{ $link['url'] }}" target="_blank" rel="noopener noreferrer" class="inline-block break-all py-0.5 text-sm font-medium text-rose-900 underline">{{ $link['url'] }}</a>
                             <span class="w-fit shrink-0 rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-800">{{ $link['status'] ? 'HTTP '.$link['status'] : 'No response' }} · {{ $link['internal'] ? 'internal' : 'external' }}</span>
                         </div>
                         <p class="mt-1 text-xs text-rose-900">{{ $link['reason'] }}</p>
@@ -202,7 +202,7 @@
 
         @if($links['unverified'] !== [])
             <details class="mt-3">
-                <summary class="cursor-pointer text-xs font-semibold text-slate-600">{{ count($links['unverified']) }} link(s) could not be verified automatically</summary>
+                <summary class="cursor-pointer py-1 text-xs font-semibold text-slate-600">{{ count($links['unverified']) }} link(s) could not be verified automatically</summary>
                 <ul class="mt-2 grid gap-1">
                     @foreach($links['unverified'] as $link)
                         <li class="text-xs text-slate-600"><a href="{{ $link['url'] }}" target="_blank" rel="noopener noreferrer" class="break-all underline">{{ $link['url'] }}</a> — {{ $link['reason'] }}</li>
@@ -213,7 +213,7 @@
 
         @if($links['redirects'] !== [])
             <details class="mt-2">
-                <summary class="cursor-pointer text-xs font-semibold text-slate-600">{{ count($links['redirects']) }} redirect response(s), with chains checked up to five hops</summary>
+                <summary class="cursor-pointer py-1 text-xs font-semibold text-slate-600">{{ count($links['redirects']) }} redirect response(s), with chains checked up to five hops</summary>
                 <ul class="mt-2 grid gap-1">
                     @foreach($links['redirects'] as $link)
                         <li class="break-all text-xs text-slate-600">{{ $link['url'] }} → {{ $link['location'] ?: '(no location)' }} <span class="text-slate-400">(HTTP {{ $link['status'] }})</span></li>
@@ -256,7 +256,7 @@
 
         @if(($report['tracking_resources'] ?? []) !== [])
             <details class="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-                <summary class="cursor-pointer text-xs font-medium text-slate-600">{{ count($report['tracking_resources']) }} analytics or ad script(s) did not load during the scan (not counted as errors)</summary>
+                <summary class="cursor-pointer py-1 text-xs font-medium text-slate-600">{{ count($report['tracking_resources']) }} analytics or ad script(s) did not load during the scan (not counted as errors)</summary>
                 <p class="mt-2 text-xs text-slate-500">Tracking services such as Microsoft Clarity or Google Analytics often refuse automated browsers or are blocked by office web filters. This does not affect what visitors see. To confirm, open the page in Chrome, press F12, and check the Network tab.</p>
                 <ul class="mt-2 grid gap-1.5">
                     @foreach($report['tracking_resources'] as $resource)
