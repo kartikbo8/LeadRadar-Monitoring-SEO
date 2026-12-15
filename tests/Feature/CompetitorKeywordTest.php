@@ -1,8 +1,14 @@
 <?php
 
 use App\Exceptions\WebsiteAuditException;
+use App\Models\User;
 use App\Services\PublicHostResolver;
 use Illuminate\Support\Facades\Http;
+
+beforeEach(function () {
+    // The tools are only available to signed-in users.
+    $this->actingAs(User::factory()->make());
+});
 
 it('scans competitor page terms for free and labels them as on-page content', function () {
     $this->mock(PublicHostResolver::class)

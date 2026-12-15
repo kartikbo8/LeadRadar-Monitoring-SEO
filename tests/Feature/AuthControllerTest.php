@@ -55,3 +55,23 @@ it('logs out and invalidates the signed-in session', function () {
 
     $this->assertGuest();
 });
+
+it('asks guests to sign in before using a tool', function (string $path) {
+    $this->get($path)->assertRedirect(route('login'));
+})->with([
+    'Search Console' => '/search-console',
+    'Google connect' => '/search-console/connect',
+    'website audit' => '/companies?website=example.com',
+    'competitor keywords' => '/competitors?website=example.com',
+    'competitor export' => '/competitors/export?website=example.com',
+    'scan tool' => '/scans/performance',
+]);
+
+it('returns a guest to the tool they opened after signing in', function () {
+    $user = User::factory()->create(['password' => 'StrongPassword123']);
+
+    $this->get('/competitors')->assertRedirect(route('login'));
+
+    $this->post(route('login.store'), ['email' => $user->email, 'password' => 'StrongPassword123'])
+        ->assertRedirect('/competitors');
+});

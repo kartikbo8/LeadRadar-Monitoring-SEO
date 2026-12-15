@@ -1,12 +1,18 @@
 <?php
 
 use App\Exceptions\SearchConsoleException;
+use App\Models\User;
 use App\Services\GoogleSearchConsoleService;
 use App\Services\PublicHostResolver;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
+
+beforeEach(function () {
+    // The tools are only available to signed-in users.
+    $this->actingAs(User::factory()->make());
+});
 
 function configuredGoogleSearchConsole(): void
 {

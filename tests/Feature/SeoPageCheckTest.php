@@ -1,7 +1,13 @@
 <?php
 
+use App\Models\User;
 use App\Services\PublicHostResolver;
 use Illuminate\Support\Facades\Http;
+
+beforeEach(function () {
+    // The tools are only available to signed-in users.
+    $this->actingAs(User::factory()->make());
+});
 
 beforeEach(function () {
     $this->mock(PublicHostResolver::class)
