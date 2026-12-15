@@ -114,4 +114,19 @@ return [
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Invited Email Addresses
+    |--------------------------------------------------------------------------
+    |
+    | Only these email addresses (comma separated) can create an account.
+    | When the list is empty, the registration page is closed.
+    |
+    */
+
+    'registration_allowed_emails' => array_values(array_filter(array_map(
+        static fn (string $email): string => strtolower(trim($email)),
+        explode(',', (string) env('REGISTRATION_ALLOWED_EMAILS', '')),
+    ))),
+
 ];

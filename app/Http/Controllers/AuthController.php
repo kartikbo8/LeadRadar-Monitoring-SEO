@@ -21,7 +21,17 @@ class AuthController extends Controller
 
     public function showRegistration(): View
     {
+        abort_unless(self::registrationIsOpen(), 404);
+
         return view('auth.register');
+    }
+
+    /**
+     * Registration is open only while at least one invited email address is configured.
+     */
+    public static function registrationIsOpen(): bool
+    {
+        return config('auth.registration_allowed_emails') !== [];
     }
 
     public function login(Request $request): RedirectResponse
@@ -58,11 +68,19 @@ class AuthController extends Controller
 
     public function register(Request $request): RedirectResponse
     {
+        abort_unless(self::registrationIsOpen(), 404);
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
             'password' => ['required', 'confirmed', Password::min(12)->letters()->numbers()],
         ]);
+
+        if (! in_array(Str::lower(trim($validated['email'])), config('auth.registration_allowed_emails'), true)) {
+            throw ValidationException::withMessages([
+                'email' => 'This email address has not been invited. Ask your LeadRadar admin to add it.',
+            ]);
+        }
 
         $user = User::create([
             'name' => $validated['name'],

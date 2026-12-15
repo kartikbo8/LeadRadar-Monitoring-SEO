@@ -11,7 +11,7 @@
     <section class="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-xl shadow-indigo-950/5 sm:p-8">
         <a href="{{ route('login') }}" class="inline-flex min-h-6 items-center text-sm font-bold tracking-wide text-indigo-700">LeadRadar</a>
         <h1 class="mt-6 text-2xl font-semibold tracking-tight text-slate-950">Create your account</h1>
-        <p class="mt-2 text-sm leading-6 text-slate-600">Sign in is required to manage monitoring for websites you own or are authorized to check.</p>
+        <p class="mt-2 text-sm leading-6 text-slate-600">LeadRadar accounts are by invitation only. Use the email address your admin invited.</p>
 
         @if($errors->any())
             <div role="alert" class="mt-5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">

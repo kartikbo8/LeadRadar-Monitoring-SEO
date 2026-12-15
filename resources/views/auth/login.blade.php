@@ -47,10 +47,14 @@
             <button type="submit" class="rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-200">Sign in</button>
         </form>
 
-        <p class="mt-6 text-center text-sm text-slate-600">
-            New to LeadRadar?
-            <a href="{{ route('register') }}" class="inline-flex min-h-6 items-center font-semibold text-indigo-700 hover:underline">Create an account</a>
-        </p>
+        @if(\App\Http\Controllers\AuthController::registrationIsOpen())
+            <p class="mt-6 text-center text-sm text-slate-600">
+                Invited to LeadRadar?
+                <a href="{{ route('register') }}" class="inline-flex min-h-6 items-center font-semibold text-indigo-700 hover:underline">Create your account</a>
+            </p>
+        @else
+            <p class="mt-6 text-center text-sm text-slate-600">New accounts are by invitation only.</p>
+        @endif
     </section>
 </main>
 </body>
