@@ -10,6 +10,12 @@ it('adds hardening headers to web pages', function () {
         ->assertHeaderMissing('Strict-Transport-Security');
 });
 
+it('keeps every page out of search engine results', function () {
+    $this->get(route('search-console.index'))
+        ->assertOk()
+        ->assertHeader('X-Robots-Tag', 'noindex, nofollow');
+});
+
 it('sends HSTS only over HTTPS', function () {
     config(['app.url' => 'https://leadradar.test']);
 
