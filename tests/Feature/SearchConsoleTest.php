@@ -739,3 +739,32 @@ it('still disconnects the browser and explains when Google cannot be reached', f
         ->assertSessionHas('status', 'Google Search Console has been disconnected from this browser. Google could not be reached to remove LeadRadar\'s access: remove it at myaccount.google.com/permissions.')
         ->assertSessionMissing('google_search_console_token');
 });
+
+it('reports up to yesterday in India even while it is still that day in Google\'s Pacific time', function () {
+    configuredGoogleSearchConsole();
+    // 11:00 on 15 December in India is 21:30 on 14 December in California.
+    $this->travelTo(Carbon::parse('2026-12-15 05:30:00', 'UTC'));
+
+    $token = validSearchConsoleToken();
+    $searchConsoleService = $this->mock(GoogleSearchConsoleService::class);
+    $searchConsoleService->shouldReceive('isConfigured')->andReturn(true);
+    $searchConsoleService->shouldReceive('listSites')->andReturn([
+        'token' => $token,
+        'sites' => [['site_url' => 'sc-domain:example.com', 'permission_level' => 'siteOwner']],
+    ]);
+    $searchConsoleService->shouldReceive('searchAnalytics')
+        ->once()
+        ->with($token, 'sc-domain:example.com', '2026-12-08', '2026-12-14', null, null)
+        ->andReturn([
+            'token' => $token,
+            'summary' => ['clicks' => 0, 'impressions' => 0, 'ctr' => 0, 'position' => 0],
+            'rows' => [],
+            'queries' => [],
+            'trend' => [],
+        ]);
+
+    $this->withSession(['google_search_console_token' => Crypt::encryptString(json_encode($token))])
+        ->get('/search-console?site=sc-domain%3Aexample.com&range=7')
+        ->assertOk()
+        ->assertSeeText('Includes data up to yesterday (India time).');
+});

@@ -459,7 +459,7 @@
                         @endif
 
                         <div class="border-t border-slate-100 px-5 py-3 text-xs leading-5 text-slate-500 sm:px-6">
-                            Includes data up to yesterday (Google's time). The last 2–3 days are fresh data that Google is still finalizing, so they can change slightly. Rank is the keyword's average position across all your pages, as in the Queries tab of Search Console. Page shown is the page Google showed most often for that keyword.
+                            Includes data up to yesterday (India time). The last 2–3 days are fresh data that Google is still finalizing, so they can change slightly, and the newest day may be incomplete until Google catches up. Rank is the keyword's average position across all your pages, as in the Queries tab of Search Console. Page shown is the page Google showed most often for that keyword.
                         </div>
                     </section>
                 @endif

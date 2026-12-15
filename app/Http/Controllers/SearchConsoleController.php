@@ -123,8 +123,10 @@ class SearchConsoleController extends Controller
                     $selectedSite = $validated['site'];
                     $range = $validated['range'];
                     $minImpressions = $validated['min_impressions'] ?? self::DEFAULT_MIN_IMPRESSIONS;
-                    // Search Console days are in Pacific time; fresh data reaches yesterday there.
-                    $endDate = now('America/Los_Angeles')->subDay();
+                    // Yesterday in the display time zone (India), so the report reaches the day users call yesterday.
+                    // Search Console counts days in Pacific time, which is up to 13.5 hours behind: that day can
+                    // still be today there, and Google then returns the hours it has so far as fresh data.
+                    $endDate = now(config('app.display_timezone'))->subDay();
                     $startDate = $endDate->copy()->subDays((int) $range - 1);
                     $report = $searchConsoleService->searchAnalytics(
                         $token,
