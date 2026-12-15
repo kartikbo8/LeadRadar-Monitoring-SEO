@@ -6,28 +6,33 @@ use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 uses(LazilyRefreshDatabase::class);
 
 it('renders the sign-in and account creation forms', function () {
+    config(['auth.registration_allowed_emails' => ['owner@example.test']]);
+
     $this->get(route('login'))
         ->assertOk()
-        ->assertSeeText('Sign in to site monitoring');
+        ->assertSeeText('Sign in to site monitoring')
+        ->assertSeeText('Create your account');
 
     $this->get(route('register'))
         ->assertOk()
         ->assertSeeText('Create your account');
 });
 
-it('registers an authenticated account with a hashed password', function () {
+it('registers an invited email address with a hashed password', function () {
+    config(['auth.registration_allowed_emails' => ['owner@example.test']]);
+
     $this->post(route('register.store'), [
         'name' => 'Site Owner',
-        'email' => 'owner@example.test',
+        'email' => 'Owner@Example.test',
         'password' => 'StrongPassword123',
         'password_confirmation' => 'StrongPassword123',
     ])->assertRedirect(route('health-monitor.index'));
 
-    $user = User::query()->where('email', 'owner@example.test')->firstOrFail();
+    $user = User::query()->where('email', 'Owner@Example.test')->firstOrFail();
 
     $this->assertAuthenticatedAs($user);
     $this->assertDatabaseMissing('users', [
-        'email' => 'owner@example.test',
+        'email' => 'Owner@Example.test',
         'password' => 'StrongPassword123',
     ]);
 });
@@ -74,4 +79,36 @@ it('returns a guest to the tool they opened after signing in', function () {
 
     $this->post(route('login.store'), ['email' => $user->email, 'password' => 'StrongPassword123'])
         ->assertRedirect('/competitors');
+});
+
+it('closes registration when no email address is invited', function () {
+    config(['auth.registration_allowed_emails' => []]);
+
+    $this->get(route('login'))
+        ->assertOk()
+        ->assertSeeText('New accounts are by invitation only.')
+        ->assertDontSee(route('register'));
+    $this->get(route('register'))->assertNotFound();
+    $this->post(route('register.store'), [
+        'name' => 'Stranger',
+        'email' => 'stranger@example.test',
+        'password' => 'StrongPassword123',
+        'password_confirmation' => 'StrongPassword123',
+    ])->assertNotFound();
+
+    expect(User::count())->toBe(0);
+});
+
+it('rejects an email address that was not invited', function () {
+    config(['auth.registration_allowed_emails' => ['owner@example.test']]);
+
+    $this->post(route('register.store'), [
+        'name' => 'Stranger',
+        'email' => 'stranger@example.test',
+        'password' => 'StrongPassword123',
+        'password_confirmation' => 'StrongPassword123',
+    ])->assertSessionHasErrors(['email' => 'This email address has not been invited. Ask your LeadRadar admin to add it.']);
+
+    $this->assertGuest();
+    expect(User::count())->toBe(0);
 });
