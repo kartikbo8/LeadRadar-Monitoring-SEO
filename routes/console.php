@@ -27,3 +27,5 @@ Schedule::call(static function (): void {
             }
         });
 })->daily()->name('dispatch-daily-site-health-checks')->withoutOverlapping(120);
+
+Schedule::command('app:recheck-site-ownership')->weekly()->withoutOverlapping(120);
