@@ -6,10 +6,19 @@ class DomainOwnershipVerifier
 {
     public function verify(string $host, string $token): bool
     {
-        $records = dns_get_record('_leadradar-verification.'.$host, DNS_TXT);
+        return $this->lookup($host, $token) === true;
+    }
+
+    /**
+     * True when the TXT record holds the token, false when the lookup worked but the record is
+     * missing or different, and null when DNS could not be queried (so nothing is known).
+     */
+    public function lookup(string $host, string $token): ?bool
+    {
+        $records = @dns_get_record('_leadradar-verification.'.$host, DNS_TXT);
 
         if (! is_array($records)) {
-            return false;
+            return null;
         }
 
         $expectedValue = 'leadradar-verification='.$token;

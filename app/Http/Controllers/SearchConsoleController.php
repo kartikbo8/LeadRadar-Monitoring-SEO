@@ -276,8 +276,17 @@ class SearchConsoleController extends Controller
             ->with('status', 'Google Search Console is connected.');
     }
 
-    public function disconnect(Request $request): RedirectResponse
+    public function disconnect(Request $request, GoogleSearchConsoleService $searchConsoleService): RedirectResponse
     {
+        try {
+            $token = $this->storedToken($request);
+        } catch (SearchConsoleException) {
+            $token = null;
+        }
+
+        // The session copy is removed even if Google cannot be reached, so this browser is disconnected either way.
+        $revoked = $token === null || $searchConsoleService->revokeToken($token);
+
         $request->session()->forget([
             self::TOKEN_SESSION_KEY,
             self::RANKING_TARGET_SESSION_KEY,
@@ -285,7 +294,9 @@ class SearchConsoleController extends Controller
 
         return redirect()
             ->route('search-console.index')
-            ->with('status', 'Google Search Console has been disconnected.');
+            ->with('status', $revoked
+                ? 'Google Search Console has been disconnected and LeadRadar\'s access was removed at Google.'
+                : 'Google Search Console has been disconnected from this browser. Google could not be reached to remove LeadRadar\'s access: remove it at myaccount.google.com/permissions.');
     }
 
     /**

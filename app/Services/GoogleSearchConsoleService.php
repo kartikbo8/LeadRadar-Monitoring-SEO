@@ -14,6 +14,8 @@ class GoogleSearchConsoleService
 {
     private const API_BASE_URL = 'https://www.googleapis.com/webmasters/v3';
 
+    private const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
+
     private const SCOPE = 'https://www.googleapis.com/auth/webmasters.readonly';
 
     /** The most rows the Search Analytics API returns for one request. */
@@ -368,6 +370,37 @@ class GoogleSearchConsoleService
         }
 
         return array_merge($token, $refreshedToken, ['refresh_token' => $refreshToken]);
+    }
+
+    /**
+     * Ends LeadRadar's access at Google, so the token stops working even if a copy of it was kept.
+     * Revoking the refresh token also revokes its access tokens.
+     *
+     * @param  array<string, mixed>  $token
+     */
+    public function revokeToken(array $token): bool
+    {
+        $tokenToRevoke = $token['refresh_token'] ?? $token['access_token'] ?? null;
+
+        if (! is_string($tokenToRevoke) || $tokenToRevoke === '') {
+            return false;
+        }
+
+        try {
+            $response = Http::asForm()
+                ->connectTimeout(5)
+                ->timeout(10)
+                ->post(self::REVOKE_URL, ['token' => $tokenToRevoke]);
+        } catch (ConnectionException $exception) {
+            Log::warning('Could not reach Google to revoke Search Console access.', [
+                'reason' => $exception->getMessage(),
+            ]);
+
+            return false;
+        }
+
+        // Google answers 400 for a token that is already expired or revoked: access has ended either way.
+        return $response->successful() || $response->status() === 400;
     }
 
     /**
