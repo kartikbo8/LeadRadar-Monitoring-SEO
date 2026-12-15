@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
-#[Fillable(['user_id', 'website_url', 'host', 'verification_token', 'verified_at', 'is_active', 'last_scanned_at'])]
+#[Fillable(['website_url', 'host', 'verification_token', 'is_active', 'last_scanned_at'])]
 #[Hidden(['verification_token'])]
 class MonitoredSite extends Model
 {

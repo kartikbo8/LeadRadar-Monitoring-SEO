@@ -15,7 +15,7 @@ uses(LazilyRefreshDatabase::class);
 
 it('stores passive and browser results for a verified site', function () {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->create([
+    $site = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
@@ -94,7 +94,7 @@ it('stores passive and browser results for a verified site', function () {
 
 it('records a failed run when Chromium cannot start', function () {
     $user = User::factory()->create();
-    $site = $user->monitoredSites()->create([
+    $site = $user->monitoredSites()->forceCreate([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
