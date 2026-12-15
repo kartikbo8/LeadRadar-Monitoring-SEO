@@ -1,5 +1,7 @@
 <?php
 
+use App\Models\User;
+
 it('adds hardening headers to web pages', function () {
     $this->get(route('login'))
         ->assertOk()
@@ -11,6 +13,8 @@ it('adds hardening headers to web pages', function () {
 });
 
 it('keeps every page out of search engine results', function () {
+    $this->actingAs(User::factory()->make());
+
     $this->get(route('search-console.index'))
         ->assertOk()
         ->assertHeader('X-Robots-Tag', 'noindex, nofollow');
@@ -39,12 +43,16 @@ it('does not redirect when the app runs over plain HTTP, as in local development
 });
 
 it('does not count opening the competitor page towards the search limit', function () {
+    $this->actingAs(User::factory()->make());
+
     foreach (range(1, 8) as $visit) {
         $this->get(route('competitors.index'))->assertOk();
     }
 });
 
 it('limits competitor searches to five a minute', function () {
+    $this->actingAs(User::factory()->make());
+
     foreach (range(1, 5) as $search) {
         $this->get(route('competitors.index', ['website' => '']))->assertStatus(302);
     }

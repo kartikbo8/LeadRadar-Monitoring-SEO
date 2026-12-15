@@ -1,6 +1,12 @@
 <?php
 
 use App\Http\Controllers\ScanToolController;
+use App\Models\User;
+
+beforeEach(function () {
+    // The tools are only available to signed-in users.
+    $this->actingAs(User::factory()->make());
+});
 
 it('explains every checklist item with what it checks and how to fix it', function (string $scan) {
     $tools = (new ReflectionClassConstant(ScanToolController::class, 'TOOLS'))->getValue();

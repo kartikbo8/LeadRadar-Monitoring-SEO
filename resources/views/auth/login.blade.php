@@ -9,7 +9,7 @@
 <body class="m-0 bg-[#f1eff6] font-sans antialiased">
 <main class="flex min-h-screen items-center justify-center bg-[#f1eff6] px-4 py-10 sm:px-6">
     <section class="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-xl shadow-indigo-950/5 sm:p-8">
-        <a href="{{ route('companies.index') }}" class="inline-flex min-h-6 items-center text-sm font-bold tracking-wide text-indigo-700">LeadRadar</a>
+        <a href="{{ route('login') }}" class="inline-flex min-h-6 items-center text-sm font-bold tracking-wide text-indigo-700">LeadRadar</a>
         <h1 class="mt-6 text-2xl font-semibold tracking-tight text-slate-950">Sign in to site monitoring</h1>
         <p class="mt-2 text-sm leading-6 text-slate-600">Manage DNS-verified websites and review their scheduled health checks.</p>
 

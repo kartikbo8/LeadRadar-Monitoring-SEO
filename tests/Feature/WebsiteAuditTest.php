@@ -1,10 +1,16 @@
 <?php
 
 use App\Exceptions\WebsiteAuditException;
+use App\Models\User;
 use App\Services\PublicHostResolver;
 use App\Services\WebsiteAuditService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
+
+beforeEach(function () {
+    // The tools are only available to signed-in users.
+    $this->actingAs(User::factory()->make());
+});
 
 it('shows on-page keywords and metadata from same-domain pages', function () {
     $this->mock(PublicHostResolver::class)

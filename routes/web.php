@@ -13,22 +13,6 @@ Route::get('/', function () {
     return redirect()->route('search-console.index');
 });
 
-Route::get('/scans/{scan}', [ScanToolController::class, 'show'])
-    ->whereIn('scan', ['performance', 'technical-seo', 'mobile', 'accessibility', 'security', 'schema', 'quality', 'analytics'])
-    ->name('scan-tools.show');
-
-Route::get('/companies', [CompanyController::class, 'index'])
-    ->middleware('throttle:company-scan')
-    ->name('companies.index');
-
-Route::get('/competitors', [CompetitorController::class, 'index'])
-    ->middleware('throttle:competitor-scan')
-    ->name('competitors.index');
-
-Route::get('/competitors/export', [CompetitorController::class, 'export'])
-    ->middleware('throttle:5,1')
-    ->name('competitors.export');
-
 Route::middleware('guest')->group(function () {
     Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
     Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1')->name('login.store');
@@ -71,9 +55,28 @@ Route::middleware('auth')->prefix('health-monitor')->name('health-monitor.')->gr
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 });
 
-Route::prefix('search-console')->name('search-console.')->group(function () {
-    Route::get('/', [SearchConsoleController::class, 'index'])->name('index');
-    Route::get('/connect', [SearchConsoleController::class, 'connect'])->name('connect');
-    Route::get('/callback', [SearchConsoleController::class, 'callback'])->name('callback');
-    Route::post('/disconnect', [SearchConsoleController::class, 'disconnect'])->name('disconnect');
+// Every tool needs an account, so scans are tied to a user and rate limited per user.
+Route::middleware('auth')->group(function () {
+    Route::get('/scans/{scan}', [ScanToolController::class, 'show'])
+        ->whereIn('scan', ['performance', 'technical-seo', 'mobile', 'accessibility', 'security', 'schema', 'quality', 'analytics'])
+        ->name('scan-tools.show');
+
+    Route::get('/companies', [CompanyController::class, 'index'])
+        ->middleware('throttle:company-scan')
+        ->name('companies.index');
+
+    Route::get('/competitors', [CompetitorController::class, 'index'])
+        ->middleware('throttle:competitor-scan')
+        ->name('competitors.index');
+
+    Route::get('/competitors/export', [CompetitorController::class, 'export'])
+        ->middleware('throttle:5,1')
+        ->name('competitors.export');
+
+    Route::prefix('search-console')->name('search-console.')->group(function () {
+        Route::get('/', [SearchConsoleController::class, 'index'])->name('index');
+        Route::get('/connect', [SearchConsoleController::class, 'connect'])->name('connect');
+        Route::get('/callback', [SearchConsoleController::class, 'callback'])->name('callback');
+        Route::post('/disconnect', [SearchConsoleController::class, 'disconnect'])->name('disconnect');
+    });
 });
