@@ -11,6 +11,7 @@ use App\Services\PlaywrightResponsiveAuditService;
 use App\Services\PublicHostResolver;
 use App\Services\WebsiteAuditService;
 use Illuminate\Contracts\View\View;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -258,9 +259,12 @@ class HealthMonitorController extends Controller
         $run = $this->siteForUser($request, $siteId)->runs()->findOrFail($runId);
         $path = $run->screenshotPath($shot);
 
-        abort_unless(Storage::disk('local')->exists($path), 404);
+        /** @var FilesystemAdapter $disk */
+        $disk = Storage::disk('local');
 
-        return Storage::disk('local')->response($path, headers: [
+        abort_unless($disk->exists($path), 404);
+
+        return $disk->response($path, headers: [
             'Content-Type' => 'image/jpeg',
             'Cache-Control' => 'private, max-age=86400',
         ]);
