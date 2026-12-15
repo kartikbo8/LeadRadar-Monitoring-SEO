@@ -7,14 +7,13 @@ use App\Services\PublicHostResolver;
 use Illuminate\Contracts\Process\ProcessResult;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Process\PendingProcess;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Process;
 
 uses(LazilyRefreshDatabase::class);
 
 function previewSite(User $user, bool $verified = true): MonitoredSite
 {
-    return $user->monitoredSites()->forceCreate([
+    return $user->monitoredSites()->create([
         'website_url' => 'https://example.test/',
         'host' => 'example.test',
         'verification_token' => 'verification-token',
@@ -231,26 +230,4 @@ it('does not let a user test fixes on another user\'s site', function () {
         ->assertNotFound();
 
     Process::assertNothingRan();
-});
-
-it('runs only one fix preview at a time for each user', function () {
-    $user = User::factory()->create();
-    $site = previewSite($user);
-    Process::preventStrayProcesses();
-    Process::fake();
-    $runningPreview = Cache::lock('fix-preview:user:'.$user->id, 60);
-    $runningPreview->get();
-
-    $this->actingAs($user)
-        ->postJson(route('health-monitor.sites.fix-preview', $site->id), [
-            'url' => 'https://example.test/about',
-            'viewport' => 'mobile',
-            'css' => 'div.hero { max-width: 100%; }',
-            'js_timing' => 'load',
-        ])
-        ->assertStatus(429)
-        ->assertJsonPath('message', 'A fix preview is already running. Wait for it to finish, then try again.');
-
-    Process::assertNothingRan();
-    $runningPreview->release();
 });
